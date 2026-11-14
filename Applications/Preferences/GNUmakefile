@@ -21,12 +21,13 @@ SUBPROJECTS = \
 	Modules/Screen \
 	Modules/Keyboard \
 	Modules/Mouse \
-	Modules/Sound \
 	Modules/Services \
-	Modules/Expert
-#	Modules/Menu \
-#	Modules/Password \
-#	Modules/Power
+	Modules/Expert \
+	Modules/Menu \
+	Modules/Password \
+	Modules/Power
+# Disabled on FreeBSD due to Pulse dependency
+# Modules/Sound
 
 #
 # Resource files
@@ -62,7 +63,7 @@ $(APP_NAME)_LOCALIZED_RESOURCE_FILES = \
 #
 # Header files
 #
-$(APP_NAME)_HEADER_FILES = Prefernces.h
+$(APP_NAME)_HEADER_FILES = Preferences.h
 $(APP_NAME)_HEADER_FILES_INSTALL_DIR = $(GNUSTEP_SYSTEM_HEADERS)/apps
 
 #
