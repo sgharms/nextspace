@@ -150,11 +150,19 @@ int main(int argc, const char **argv)
   fprintf(stderr, "=== Starting Workspace ===\n");
   workspace_q = dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0);
   dispatch_sync(workspace_q, ^{
+    /* On FreeBSD 14.3 this inner @autoreleasepool triggered a SIGBUS when
+     * applySavedDisplayLayout ran inside the dispatch block (pool drain on a
+     * libdispatch worker thread). Skip the local pool on FreeBSD; the objects
+     * are released by the surrounding pool instead. */
+#ifndef __FreeBSD__
     @autoreleasepool {
+#endif
       // Restore display layout
       OSEScreen *screen = [OSEScreen sharedScreen];
       [screen applySavedDisplayLayout];
+#ifndef __FreeBSD__
     }
+#endif
   });
   {
     // DISPATCH_QUEUE_CONCURRENT is mandatory for CFRunLoop run.
