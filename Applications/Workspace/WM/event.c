@@ -31,6 +31,7 @@
 #include <strings.h>
 #include <time.h>
 #include <errno.h>
+#include <sys/wait.h>
 
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
@@ -143,6 +144,67 @@ typedef struct DeathHandler {
 } DeathHandler;
 
 static CFMutableArrayRef deathHandlers = NULL;
+
+/*
+ * Children forked by WM itself (dock launches, shell commands, session
+ * restore, Workspace's -_executeCommand:).
+ *
+ * Workspace embeds WM inside a GNUstep application. Foundation's NSTask
+ * reaps its own children and identifies them by the pid waitpid() returns.
+ * If WM's SIGCHLD handler collected every child with waitpid(-1), as
+ * Window Maker does when it is a process of its own, an NSTask child's
+ * exit status would be consumed here and -[NSTask waitUntilExit] would poll
+ * waitpid(pid) -> ECHILD forever. That was the first-start hang in
+ * -[NSWorkspace findApplications] (make_services), when no application
+ * cache exists yet. So WM reaps only the pids registered here and leaves
+ * every other child to Foundation.
+ *
+ * Written from normal context right after fork(), read from the SIGCHLD
+ * handler: a fixed array of plain pids, no allocation, no locking.
+ */
+#define MAX_WM_CHILDREN 128
+static volatile pid_t wmChildren[MAX_WM_CHILDREN];
+
+void wRegisterChildProcess(pid_t pid)
+{
+  int i;
+
+  if (pid <= 0)
+    return;
+  for (i = 0; i < MAX_WM_CHILDREN; i++) {
+    if (wmChildren[i] == 0) {
+      wmChildren[i] = pid;
+      return;
+    }
+  }
+  WMLogWarning("too many child processes: pid %d will not be tracked", (int)pid);
+}
+
+/* Runs inside the SIGCHLD handler: async-signal-safe calls only. */
+void wReapChildProcesses(void)
+{
+  int i;
+
+  for (i = 0; i < MAX_WM_CHILDREN; i++) {
+    pid_t pid = wmChildren[i];
+    pid_t result;
+    int status;
+
+    if (pid == 0)
+      continue;
+    do {
+      result = waitpid(pid, &status, WNOHANG);
+    } while (result < 0 && errno == EINTR);
+    if (result == pid) {
+      wmChildren[i] = 0;
+      NotifyDeadProcess(pid, WEXITSTATUS(status));
+    } else if (result < 0) {
+      /* ECHILD: already collected elsewhere (Foundation's waitpid(-1) can
+       * win if the child exits while its run loop is reaping). Forget it. */
+      wmChildren[i] = 0;
+    }
+  }
+}
 
 WMagicNumber wAddDeathHandler(pid_t pid, WDeathHandler *callback, void *cdata)
 {

@@ -46,4 +46,9 @@ Bool IsDoubleClick(WScreen *scr, XEvent *event);
 /* called from the signal handler */
 void NotifyDeadProcess(pid_t pid, unsigned char status);
 
+/* Children forked by WM itself. Register right after fork() in the parent;
+ * the SIGCHLD handler reaps only these pids (see event.c for why). */
+void wRegisterChildProcess(pid_t pid);
+void wReapChildProcesses(void);
+
 #endif /* __WORKSPACE_WM_EVENT__ */

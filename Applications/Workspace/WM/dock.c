@@ -2811,6 +2811,7 @@ static pid_t execCommand(WAppIcon *btn, const char *command, WSavedState *state)
   wtokenfree(argv, argc);
 
   if (pid > 0) {
+    wRegisterChildProcess(pid);
     if (!state) {
       state = wmalloc(sizeof(WSavedState));
       state->hidden = -1;

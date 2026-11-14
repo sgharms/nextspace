@@ -151,6 +151,12 @@ int main(int argc, const char **argv)
     dispatch_queue_t window_manager_q = dispatch_queue_create("ns.workspace.wm",
                                                               DISPATCH_QUEUE_CONCURRENT);
 
+    /* Make Foundation install its SIGCHLD handler now, before wStartUp()
+     * installs WM's, so WM's handler is layered on top of it and chains to
+     * it (see _buryChild in WM/startup.c). Otherwise the order depends on
+     * whether SystemKit happened to launch an NSTask (gdnc) earlier. */
+    [NSTask class];
+
     //--- Initialize Window Manager
     fprintf(stderr, "=== Initializing Window Manager ===\n");
     dispatch_sync(window_manager_q, ^{
