@@ -69,4 +69,4 @@ APPLICATIONS_DEPS="
 "
 
 # Terminal Unicode fallback font coverage.
-APPLICATIONS_DEPS="${APPLICATIONS_DEPS} fontconfig freetype2 noto-sans-jp noto-sans-kr noto-sans-sc"
+APPLICATIONS_DEPS="${APPLICATIONS_DEPS} fontconfig freetype2 harfbuzz noto-emoji noto-sans-jp noto-sans-kr noto-sans-sc"

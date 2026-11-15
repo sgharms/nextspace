@@ -5,6 +5,35 @@
 
 @interface TerminalView (UnicodeTest)
 - (NSString *)_selectionAsString;
+- (NSString *)textForCell:(screen_char_t)cell;
+@end
+
+@interface UnicodeTestView : TerminalView
+{
+  NSMutableData *sentBytes;
+}
+- (NSData *)sentBytes;
+- (void)clearSentBytes;
+- (void)testGraphemeCollection;
+@end
+@implementation UnicodeTestView
+- (void)dealloc { [sentBytes release]; [super dealloc]; }
+- (void)ts_sendCString:(const char *)bytes length:(int)length {
+  if (!sentBytes) sentBytes = [NSMutableData new];
+  [sentBytes appendBytes:bytes length:length];
+}
+- (NSData *)sentBytes { return sentBytes; }
+- (void)clearSentBytes { [sentBytes setLength:0]; }
+- (void)testGraphemeCollection {
+  for (NSUInteger i=0; i<15000; i++) {
+    NSString *text = [NSString stringWithFormat:@"x%lu\u0301", (unsigned long)i];
+    uint32_t handle = [self ts_internGrapheme:text];
+    screen[0].ch = 'x'; screen[0].grapheme = handle;
+    assert([[self textForCell:screen[0]] isEqualToString:text]);
+  }
+  NSUInteger limit = MAX(4096, (curr_sb_depth + screen_height) * screen_width * 2);
+  assert([graphemeTexts count] <= limit);
+}
 @end
 
 int main(int argc, char **argv)
@@ -12,7 +41,7 @@ int main(int argc, char **argv)
   NSAutoreleasePool *pool = [NSAutoreleasePool new];
   [NSApplication sharedApplication];
   Defaults *preferences = [Defaults shared];
-  TerminalView *view = [[TerminalView alloc] initWithPreferences:preferences];
+  UnicodeTestView *view = [[UnicodeTestView alloc] initWithPreferences:preferences];
   NSFont *font = [NSFont fontWithName:@"Keith-Medium" size:20];
   TerminalGlyphRenderer *renderer = [TerminalGlyphRenderer new];
   for (NSString *text in @[@"中", @"日", @"한"]) {
@@ -38,6 +67,55 @@ int main(int argc, char **argv)
   [view setSelectedRange:NSMakeRange(0,10)];
   assert([[view _selectionAsString] isEqualToString:sample]);
   [view setSelectedRange:NSMakeRange(0,0)];
+  NSString *unicode = @"e\u0301 😀 👩🏽‍💻 🇯🇵 ❤️ 𠮷";
+  NSString *woman = @"👩🏽‍💻";
+  NSData *clear = [@"\033[2J\033[H" dataUsingEncoding:NSUTF8StringEncoding];
+  [[view terminalParser] processData:[clear bytes] length:[clear length]];
+  NSData *unicodeBytes = [unicode dataUsingEncoding:NSUTF8StringEncoding];
+  // Feed one byte at a time, including inside supplementary scalars and ZWJ sequences.
+  const unsigned char *raw = [unicodeBytes bytes];
+  for (NSUInteger i=0; i<[unicodeBytes length]; i++) [[view terminalParser] processByte:raw[i]];
+  [view setSelectedRange:NSMakeRange(0,16)];
+  assert([[view _selectionAsString] isEqualToString:unicode]);
+  [pasteboard setString:unicode forType:NSStringPboardType];
+  [[view terminalParser] sendString:[pasteboard stringForType:NSStringPboardType]];
+  assert([[view sentBytes] isEqualToData:unicodeBytes]);
+  [view clearSentBytes];
+  NSEvent *emojiEvent = [NSEvent keyEventWithType:NSKeyDown location:NSZeroPoint modifierFlags:0
+      timestamp:0 windowNumber:0 context:nil characters:@"😀" charactersIgnoringModifiers:@"😀"
+      isARepeat:NO keyCode:0];
+  [[view terminalParser] handleKeyEvent:emojiEvent];
+  assert([[view sentBytes] isEqualToData:[@"😀" dataUsingEncoding:NSUTF8StringEncoding]]);
+  NSRange found = [[view stringRepresentation] rangeOfString:woman];
+  assert(found.location != NSNotFound);
+  [view setSelectedTextRange:found];
+  assert([[view _selectionAsString] isEqualToString:woman]);
+  assert(NSEqualRanges([view selectedTextRange],found));
+  [view setSelectedRange:NSMakeRange(6,1)]; // select only the second column of the ZWJ emoji
+  assert([[view _selectionAsString] isEqualToString:woman]);
+  for (NSString *cluster in @[@"e\u0301", @"😀", woman, @"🇯🇵", @"❤️", @"𠮷"]) {
+    assert([renderer imageForString:cluster font:font cellSize:NSMakeSize(12,24)
+        baseline:4 columns:2 color:[NSColor blackColor]]);
+  }
+  NSMutableString *lines = [NSMutableString string];
+  for (int i=0; i<80; i++) [lines appendFormat:@"%@\r\n", unicode];
+  NSData *scrolling = [lines dataUsingEncoding:NSUTF8StringEncoding];
+  [[view terminalParser] processData:[scrolling bytes] length:[scrolling length]];
+  found = [[view stringRepresentation] rangeOfString:unicode];
+  assert(found.location != NSNotFound);
+  [view setSelectedTextRange:found];
+  assert([[view _selectionAsString] isEqualToString:unicode]);
+  [view setSelectedRange:NSMakeRange(0,0)];
+  [view setFrameSize:NSMakeSize(560,420)];
+  [view changeScrollBackBufferDepth:30];
+  found = [[view stringRepresentation] rangeOfString:woman];
+  assert(found.location != NSNotFound);
+  [view setSelectedTextRange:found];
+  assert([[view _selectionAsString] isEqualToString:woman]);
+  [view setSelectedRange:NSMakeRange(0,0)];
+  UnicodeTestView *collection = [[UnicodeTestView alloc] initWithPreferences:preferences];
+  [collection testGraphemeCollection];
+  [collection release];
   if (argc > 1) {
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(300,300,980,360)
         styleMask:NSTitledWindowMask | NSClosableWindowMask backing:NSBackingStoreBuffered defer:NO];
@@ -48,7 +126,7 @@ int main(int argc, char **argv)
     [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:12]];
     [window close];
   }
-  puts("PASS: CJK fallback rasterization, two-column cells, Unicode selection and pasteboard");
+  puts("PASS: CJK; split Unicode scalars/graphemes; paste/key input; selection/search; history growth/shrink/resize; bounded grapheme collection");
   [renderer release];
   [view release];
   [pool drain];

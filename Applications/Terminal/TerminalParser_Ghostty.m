@@ -67,6 +67,8 @@ static unsigned char colorIndex(GhosttyStyleColor color, BOOL foregroundColor)
     [self release];
     return nil;
   }
+  // Modern terminal widths: keep ZWJ emoji, modifiers and flags in one cluster.
+  ghostty_terminal_mode_set(terminal, GHOSTTY_MODE_GRAPHEME_CLUSTER, true);
   ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_USERDATA, ts);
   ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_WRITE_PTY, writePty);
   ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_TITLE_CHANGED, titleChanged);
@@ -96,13 +98,32 @@ static unsigned char colorIndex(GhosttyStyleColor color, BOOL foregroundColor)
   ghostty_cell_get(cell, GHOSTTY_CELL_DATA_CODEPOINT, &codepoint);
   ghostty_cell_get(cell, GHOSTTY_CELL_DATA_WIDE, &wide);
   if (wide == GHOSTTY_CELL_WIDE_SPACER_TAIL) result.ch = MULTI_CELL_GLYPH;
-  else if (codepoint) result.ch = codepoint <= 0xffff ? codepoint : 0xfffd;
+  else if (codepoint) result.ch = codepoint;
+  GhosttyCellContentTag content;
+  ghostty_cell_get(cell, GHOSTTY_CELL_DATA_CONTENT_TAG, &content);
+  if (content == GHOSTTY_CELL_CONTENT_CODEPOINT_GRAPHEME &&
+      [(id)ts respondsToSelector:@selector(ts_internGrapheme:)]) {
+    uint32_t local[16]; size_t needed = 0;
+    GhosttyResult status = ghostty_grid_ref_graphemes(&ref, local, 16, &needed);
+    NSMutableData *storage = nil;
+    const uint32_t *scalars = local;
+    if (status == GHOSTTY_OUT_OF_SPACE) {
+      storage = [NSMutableData dataWithLength:needed * sizeof(uint32_t)];
+      status = ghostty_grid_ref_graphemes(&ref, [storage mutableBytes], needed, &needed);
+      scalars = [storage bytes];
+    }
+    if (status == GHOSTTY_SUCCESS && needed > 1) {
+      NSMutableString *text = [NSMutableString string];
+      for (size_t i = 0; i < needed; i++) [text appendString:TerminalStringForScalar(scalars[i])];
+      result.grapheme = [ts ts_internGrapheme:text];
+    }
+  }
   GhosttyStyle style = GHOSTTY_INIT_SIZED(GhosttyStyle);
   ghostty_grid_ref_style(&ref, &style);
   result.color = colorIndex(style.fg_color, YES) | (colorIndex(style.bg_color, NO) << 4);
   result.attr = (style.bold ? 2 : style.faint ? 0 : 1) |
       (style.underline ? 4 : 0) | (style.inverse ? 8 : 0) | (style.blink ? 16 : 0);
-  if (style.invisible) result.ch = ' ';
+  if (style.invisible) result.attr |= 0x20;
   return result;
 }
 
@@ -112,7 +133,7 @@ static unsigned char colorIndex(GhosttyStyleColor color, BOOL foregroundColor)
     for (int column = 0; column < width; column++) {
       screen_char_t cell = [self cellAtX:column row:row space:GHOSTTY_POINT_TAG_ACTIVE];
       screen_char_t old = [ts ts_getCharAtX:column Y:row];
-      if (old.ch != cell.ch || old.color != cell.color || (old.attr & 0x3f) != cell.attr)
+      if (old.ch != cell.ch || old.grapheme != cell.grapheme || old.color != cell.color || (old.attr & 0x3f) != cell.attr)
         [ts ts_putChar:cell count:1 atX:column Y:row];
     }
   }
@@ -204,6 +225,28 @@ static unsigned char colorIndex(GhosttyStyleColor color, BOOL foregroundColor)
   if (ghostty_terminal_resize(terminal, w, h, 0, 0) != GHOSTTY_SUCCESS) return;
   width = w; height = h;
   [self refreshScreen];
+}
+
+- (void)sendString:(NSString *)text
+{
+  text = [text stringByReplacingOccurrencesOfString:@"\n" withString:@"\r"];
+  if (!iconv_input_state) {
+    NSData *bytes = [text dataUsingEncoding:NSISOLatin1StringEncoding allowLossyConversion:NO];
+    if (!bytes) { NSBeep(); return; }
+    [ts ts_sendCString:[bytes bytes] length:(int)[bytes length]];
+    return;
+  }
+  // iconv's UCS-4 input is big-endian, as in the legacy htonl path, but
+  // NSString conversion combines surrogate pairs instead of sending halves.
+  NSData *data = [text dataUsingEncoding:NSUTF32BigEndianStringEncoding];
+  char *input = (char *)[data bytes]; size_t remaining = [data length];
+  while (remaining) {
+    char buffer[4096], *output = buffer; size_t available = sizeof(buffer);
+    size_t status = iconv(iconv_input_state, &input, &remaining, &output, &available);
+    int error = errno;
+    [ts ts_sendCString:buffer length:(int)(sizeof(buffer) - available)];
+    if (status == (size_t)-1 && error != E2BIG) { NSBeep(); break; }
+  }
 }
 
 - (void)handleKeyEvent:(NSEvent *)event
