@@ -104,16 +104,16 @@ cd ${BUILD_ROOT}/${CF_PKG_NAME} || exit 1
 rm -rf .build 2>/dev/null
 mkdir -p .build
 cd .build
-C_FLAGS="-I/usr/local/include -I/usr/NextSpace/include -Wno-switch -Wno-enum-conversion"
+C_FLAGS="-I/usr/local/include -I${NEXTSPACE_PREFIX}/include -Wno-switch -Wno-enum-conversion"
 $CMAKE_CMD .. \
 	-DCMAKE_C_COMPILER=${C_COMPILER} \
 	-DCMAKE_C_FLAGS="${C_FLAGS}" \
-	-DCMAKE_SHARED_LINKER_FLAGS="-L/usr/local/lib -L/usr/NextSpace/lib -luuid" \
+	-DCMAKE_SHARED_LINKER_FLAGS="-L/usr/local/lib -L${NEXTSPACE_PREFIX}/lib -luuid" \
 	-DCF_DEPLOYMENT_SWIFT=NO \
 	-DBUILD_SHARED_LIBS=YES \
-	-DCMAKE_INSTALL_PREFIX=/usr/NextSpace \
-	-DCMAKE_INSTALL_LIBDIR=/usr/NextSpace/lib \
-	-DCMAKE_LIBRARY_PATH=/usr/NextSpace/lib \
+	-DCMAKE_INSTALL_PREFIX=${NEXTSPACE_PREFIX} \
+	-DCMAKE_INSTALL_LIBDIR=${NEXTSPACE_PREFIX}/lib \
+	-DCMAKE_LIBRARY_PATH=${NEXTSPACE_PREFIX}/lib \
 	\
 	-DCMAKE_SKIP_RPATH=ON \
 	-DCMAKE_BUILD_TYPE=Debug \
@@ -129,16 +129,16 @@ if [ ${OS_ID} != "freebsd" ]; then
 		rm -rf .build 2>/dev/null
 		mkdir -p .build
 		cd .build
-		CFN_CFLAGS="-F../../${CF_PKG_NAME}/.build -I/usr/local/include -I/usr/NextSpace/include"
-		CFN_LD_FLAGS="-L/usr/NextSpace/lib -L../../${CF_PKG_NAME}/.build/CoreFoundation.framework"
+		CFN_CFLAGS="-F../../${CF_PKG_NAME}/.build -I/usr/local/include -I${NEXTSPACE_PREFIX}/include"
+		CFN_LD_FLAGS="-L${NEXTSPACE_PREFIX}/lib -L../../${CF_PKG_NAME}/.build/CoreFoundation.framework"
 		cmake .. \
 			-DCMAKE_C_COMPILER=${C_COMPILER} \
 			-DCMAKE_CXX_COMPILER=clang++ \
 			-DCFNETWORK_CFLAGS="${CFN_CFLAGS}" \
 			-DCFNETWORK_LDLAGS="${CFN_LD_FLAGS}" \
 			-DBUILD_SHARED_LIBS=YES \
-			-DCMAKE_INSTALL_PREFIX=/usr/NextSpace \
-			-DCMAKE_INSTALL_LIBDIR=/usr/NextSpace/lib \
+			-DCMAKE_INSTALL_PREFIX=${NEXTSPACE_PREFIX} \
+			-DCMAKE_INSTALL_LIBDIR=${NEXTSPACE_PREFIX}/lib \
 			\
 			-DCMAKE_SKIP_RPATH=ON \
 			-DCMAKE_BUILD_TYPE=Debug
@@ -154,7 +154,7 @@ fi
 cd ${BUILD_ROOT}/${CF_PKG_NAME}/.build || exit 1
 $INSTALL_CMD
 
-CF_DIR=${DEST_DIR}/usr/NextSpace/Frameworks/CoreFoundation.framework
+CF_DIR=${DEST_DIR}${NEXTSPACE_PREFIX}/Frameworks/CoreFoundation.framework
 ver=${libcorefoundation_version}
 
 if [ ${OS_ID} = "freebsd" ]; then
@@ -177,7 +177,7 @@ if [ ${OS_ID} = "freebsd" ]; then
 		{ [ -d ${VDIR}/Modules ] && sudo ln -sf Versions/Current/Modules Modules; true; } && \
 		sudo ln -sf Versions/Current/libCoreFoundation.so.${ver} libCoreFoundation.so && \
 		sudo ln -sf Versions/Current/libCoreFoundation.so.${ver} CoreFoundation )
-	cd ${DEST_DIR}/usr/NextSpace/lib
+	cd ${DEST_DIR}${NEXTSPACE_PREFIX}/lib
 	sudo rm -f libCoreFoundation.so libCoreFoundation.so.5 libCoreFoundation.so.${ver}
 	for n in libCoreFoundation.so.${ver} libCoreFoundation.so.5 libCoreFoundation.so; do
 		sudo ln -sf ../Frameworks/CoreFoundation.framework/Versions/${ver}/libCoreFoundation.so.${ver} $n
@@ -206,7 +206,7 @@ if [ ${OS_ID} != "freebsd" ]; then
 		cd ${BUILD_ROOT}/${CFNET_PKG_NAME}/.build || exit 1
 		$INSTALL_CMD
 
-		CFNET_DIR=${DEST_DIR}/usr/NextSpace/Frameworks/CFNetwork.framework
+		CFNET_DIR=${DEST_DIR}${NEXTSPACE_PREFIX}/Frameworks/CFNetwork.framework
 
 		$MKDIR_CMD $CFNET_DIR/Versions/${libcfnetwork_version}
 		cd $CFNET_DIR

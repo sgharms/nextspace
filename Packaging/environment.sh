@@ -56,6 +56,18 @@ else
 fi
 printf "OS:\t\t${OS_ID}-${OS_VERSION}\n"
 
+#----------------------------------------
+# Install prefix
+#----------------------------------------
+# FreeBSD convention places add-on software under /usr/local; other
+# platforms' packaging already targets /usr/NextSpace.
+if [ ${OS_ID} = "freebsd" ]; then
+  NEXTSPACE_PREFIX=/usr/local/NextSpace
+else
+  NEXTSPACE_PREFIX=/usr/NextSpace
+fi
+printf "NextSpace prefix:\t${NEXTSPACE_PREFIX}\n"
+
 #---------------------------------------
 # Machine
 #---------------------------------------

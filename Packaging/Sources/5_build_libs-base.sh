@@ -60,24 +60,24 @@ cd ${_PWD}
 # Install services
 #----------------------------------------
 SOURCES_DIR=${PROJECT_DIR}/Libraries/gnustep
-$MKDIR_CMD $DEST_DIR/usr/NextSpace/etc
-$CP_CMD ${SOURCES_DIR}/gdomap.interfaces $DEST_DIR/usr/NextSpace/etc/
+$MKDIR_CMD $DEST_DIR${NEXTSPACE_PREFIX}/etc
+$CP_CMD ${SOURCES_DIR}/gdomap.interfaces $DEST_DIR${NEXTSPACE_PREFIX}/etc/
 
 if [ ${OS_ID} = "freebsd" ]; then
 	${ECHO} "TODO: make FreeBSD services for GNUstep daemons..."
-	sudo /usr/NextSpace/bin/gnustep-services start
+	sudo ${NEXTSPACE_PREFIX}/bin/gnustep-services start
 else
-	$MKDIR_CMD $DEST_DIR/usr/NextSpace/lib/systemd
-	$CP_CMD ${SOURCES_DIR}/gdomap.service $DEST_DIR/usr/NextSpace/lib/systemd
-	$CP_CMD ${SOURCES_DIR}/gdnc.service $DEST_DIR/usr/NextSpace/lib/systemd
-	$CP_CMD ${SOURCES_DIR}/gdnc-local.service $DEST_DIR/usr/NextSpace/lib/systemd
+	$MKDIR_CMD $DEST_DIR${NEXTSPACE_PREFIX}/lib/systemd
+	$CP_CMD ${SOURCES_DIR}/gdomap.service $DEST_DIR${NEXTSPACE_PREFIX}/lib/systemd
+	$CP_CMD ${SOURCES_DIR}/gdnc.service $DEST_DIR${NEXTSPACE_PREFIX}/lib/systemd
+	$CP_CMD ${SOURCES_DIR}/gdnc-local.service $DEST_DIR${NEXTSPACE_PREFIX}/lib/systemd
 
 	if [ "$DEST_DIR" = "" ] && [ "$GITHUB_ACTIONS" != "true" ]; then
 		sudo ldconfig
 		sudo systemctl daemon-reload
-		systemctl status gdomap || sudo systemctl enable /usr/NextSpace/lib/systemd/gdomap.service;
-		systemctl status gdnc || sudo systemctl enable /usr/NextSpace/lib/systemd/gdnc.service;
-		sudo systemctl enable /usr/NextSpace/lib/systemd/gdnc-local.service;
+		systemctl status gdomap || sudo systemctl enable ${NEXTSPACE_PREFIX}/lib/systemd/gdomap.service;
+		systemctl status gdnc || sudo systemctl enable ${NEXTSPACE_PREFIX}/lib/systemd/gdnc.service;
+		sudo systemctl enable ${NEXTSPACE_PREFIX}/lib/systemd/gdnc-local.service;
 		sudo systemctl start gdomap gdnc
 	fi
 fi

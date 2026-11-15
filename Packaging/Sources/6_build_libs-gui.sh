@@ -54,11 +54,11 @@ $INSTALL_CMD
 # Install services
 #----------------------------------------
 if [ ${OS_ID} != "freebsd" ]; then
-	$CP_CMD ${SOURCES_DIR}/gpbs.service $DEST_DIR/usr/NextSpace/lib/systemd || exit 1
+	$CP_CMD ${SOURCES_DIR}/gpbs.service $DEST_DIR${NEXTSPACE_PREFIX}/lib/systemd || exit 1
 	if [ "$DEST_DIR" = "" ] && [ "$GITHUB_ACTIONS" != "true" ]; then
 		sudo ldconfig
 		sudo systemctl daemon-reload || exit 1
-		systemctl status gpbs || sudo systemctl enable /usr/NextSpace/lib/systemd/gpbs.service;
+		systemctl status gpbs || sudo systemctl enable ${NEXTSPACE_PREFIX}/lib/systemd/gpbs.service;
 	fi
 fi
 

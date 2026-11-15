@@ -50,11 +50,11 @@ $CMAKE_CMD .. \
 	-DCMAKE_C_COMPILER=${C_COMPILER} \
 	-DCMAKE_CXX_COMPILER=${CXX_COMPILER} \
 	-DGNUSTEP_INSTALL_TYPE=NONE \
-	-DCMAKE_C_FLAGS="-I/usr/local/include -I/usr/NextSpace/include -g" \
-	-DCMAKE_LIBRARY_PATH=/usr/NextSpace/lib \
+	-DCMAKE_C_FLAGS="-I/usr/local/include -I${NEXTSPACE_PREFIX}/include -g" \
+	-DCMAKE_LIBRARY_PATH=${NEXTSPACE_PREFIX}/lib \
 	-DCMAKE_INSTALL_LIBDIR=lib \
-	-DCMAKE_INSTALL_PREFIX=/usr/NextSpace \
-	-DCMAKE_MODULE_LINKER_FLAGS="-Wl,-rpath,/usr/NextSpace/lib" \
+	-DCMAKE_INSTALL_PREFIX=${NEXTSPACE_PREFIX} \
+	-DCMAKE_MODULE_LINKER_FLAGS="-Wl,-rpath,${NEXTSPACE_PREFIX}/lib" \
 	-DCMAKE_SKIP_RPATH=ON \
 	-DTESTS=OFF \
 	-DCMAKE_BUILD_TYPE=Release \
@@ -66,13 +66,13 @@ $MAKE_CMD
 #----------------------------------------
 # Install
 #----------------------------------------
-if [ -f $DEST_DIR/usr/NextSpace/include/Block.h ]; then
-	$MV_CMD $DEST_DIR/usr/NextSpace/include/Block.h $DEST_DIR/usr/NextSpace/include/Block-libdispatch.h
+if [ -f $DEST_DIR${NEXTSPACE_PREFIX}/include/Block.h ]; then
+	$MV_CMD $DEST_DIR${NEXTSPACE_PREFIX}/include/Block.h $DEST_DIR${NEXTSPACE_PREFIX}/include/Block-libdispatch.h
 fi
 $INSTALL_CMD || exit 1
-if [ -f $DEST_DIR/usr/NextSpace/include/Block-libdispatch.h ]; then
-	$MV_CMD $DEST_DIR/usr/NextSpace/include/Block.h $DEST_DIR/usr/NextSpace/include/Block-libobjc.h
-	$MV_CMD $DEST_DIR/usr/NextSpace/include/Block-libdispatch.h $DEST_DIR/usr/NextSpace/include/Block.h
+if [ -f $DEST_DIR${NEXTSPACE_PREFIX}/include/Block-libdispatch.h ]; then
+	$MV_CMD $DEST_DIR${NEXTSPACE_PREFIX}/include/Block.h $DEST_DIR${NEXTSPACE_PREFIX}/include/Block-libobjc.h
+	$MV_CMD $DEST_DIR${NEXTSPACE_PREFIX}/include/Block-libdispatch.h $DEST_DIR${NEXTSPACE_PREFIX}/include/Block.h
 fi
 
 if [ "$DEST_DIR" = "" ]; then

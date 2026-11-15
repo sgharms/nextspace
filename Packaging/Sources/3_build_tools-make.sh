@@ -37,13 +37,21 @@ fi
 cd ${BUILD_ROOT}/${GIT_PKG_NAME}
 $MAKE_CMD clean
 #export RUNTIME_VERSION="gnustep-1.8"
-export PKG_CONFIG_PATH="/usr/NextSpace/lib/pkgconfig"
+export PKG_CONFIG_PATH="${NEXTSPACE_PREFIX}/lib/pkgconfig"
 export CC=clang
 export CXX=clang++
-export CFLAGS="-F/usr/NextSpace/Frameworks -I/usr/local/include"
-export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:"/usr/NextSpace/lib"
+export CFLAGS="-F${NEXTSPACE_PREFIX}/Frameworks -I/usr/local/include"
+export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:"${NEXTSPACE_PREFIX}/lib"
 
-cp ${CORE_SOURCES}/nextspace.fsl ${BUILD_ROOT}/tools-make-make-${gnustep_make_version}/FilesystemLayouts/nextspace
+FSL_DEST=${BUILD_ROOT}/tools-make-make-${gnustep_make_version}/FilesystemLayouts/nextspace
+if [ ${OS_ID} = "freebsd" ]; then
+	# The .fsl SYSTEM paths are hardcoded to ${NEXTSPACE_PREFIX}; rewrite them to
+	# the FreeBSD prefix in the copy used for this build. The source file is
+	# left untouched for other platforms.
+	sed "s|/usr/NextSpace|${NEXTSPACE_PREFIX}|g" ${CORE_SOURCES}/nextspace.fsl > ${FSL_DEST}
+else
+	cp ${CORE_SOURCES}/nextspace.fsl ${FSL_DEST}
+fi
 ./configure \
 	--prefix=/ \
 	--with-config-file=/Library/Preferences/GNUstep.conf \

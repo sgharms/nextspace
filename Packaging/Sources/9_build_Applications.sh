@@ -94,7 +94,7 @@ if [ "$DEST_DIR" = "" ] && [ "$GITHUB_ACTIONS" != "true" ] && [ ${OS_ID} != "fre
 				print_H2 "A session manager is already running: we must stop it now."
 				sudo systemctl stop display-manager.service
 			else
-				print_H1 "You're in graphical session.\nTo enable Login panel you need to execute the following commands in console:\n  $ sudo systemctl stop display-manager.service\n  $ sudo systemctl enable /usr/NextSpace/lib/systemd/loginwindow.service"
+				print_H1 "You're in graphical session.\nTo enable Login panel you need to execute the following commands in console:\n  $ sudo systemctl stop display-manager.service\n  $ sudo systemctl enable ${NEXTSPACE_PREFIX}/lib/systemd/loginwindow.service"
 			fi
 		else
 			systemctl --quiet is-enabled display-manager.service
@@ -103,7 +103,7 @@ if [ "$DEST_DIR" = "" ] && [ "$GITHUB_ACTIONS" != "true" ] && [ ${OS_ID} != "fre
 				sudo systemctl disable display-manager.service
 			fi
 			${ECHO} "Setting up Login window service..."
-			sudo systemctl enable /usr/NextSpace/lib/systemd/loginwindow.service
+			sudo systemctl enable ${NEXTSPACE_PREFIX}/lib/systemd/loginwindow.service
 			sudo systemctl set-default graphical.target
 		fi
 	fi

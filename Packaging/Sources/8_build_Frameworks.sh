@@ -50,8 +50,8 @@ $INSTALL_CMD
 if [ "$DEST_DIR" = "" ]; then
 	sudo ldconfig
 	if [ ${OS_ID} = "freebsd" ]; then
-		$LN_CMD /usr/NextSpace/Frameworks/DesktopKit.framework/Resources/25-nextspace-fonts.conf /usr/local/etc/fonts/conf.d/25-nextspace-fonts.conf
+		$LN_CMD ${NEXTSPACE_PREFIX}/Frameworks/DesktopKit.framework/Resources/25-nextspace-fonts.conf /usr/local/etc/fonts/conf.d/25-nextspace-fonts.conf
 	else
-		$LN_CMD /usr/NextSpace/Frameworks/DesktopKit.framework/Resources/25-nextspace-fonts.conf /etc/fonts/conf.d/25-nextspace-fonts.conf
+		$LN_CMD ${NEXTSPACE_PREFIX}/Frameworks/DesktopKit.framework/Resources/25-nextspace-fonts.conf /etc/fonts/conf.d/25-nextspace-fonts.conf
 	fi
 fi
