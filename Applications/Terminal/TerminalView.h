@@ -36,6 +36,8 @@ struct selection_range {
   int location, length;
 };
 
+@class TerminalGlyphRenderer;
+
 @interface TerminalView : NSView
 {
   Defaults *defaults;
@@ -51,6 +53,7 @@ struct selection_range {
 
   NSObject<TerminalParser> *terminalParser;
 
+  TerminalGlyphRenderer *glyphRenderer;
   NSFont *font;
   NSFont *boldFont;
   int font_encoding;

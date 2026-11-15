@@ -43,6 +43,7 @@
 
 #import "TerminalWindow.h"
 #import "TerminalView.h"
+#import "TerminalGlyphRenderer.h"
 #ifdef USE_GHOSTTY_VT
 #import "TerminalParser_Ghostty.h"
 #endif
@@ -474,6 +475,8 @@ static void set_foreground(NSGraphicsContext *gc, unsigned char color, unsigned 
   x1 = ceil((r.origin.x + r.size.width) / fx);
   if (x0 < 0)
     x0 = 0;
+  // Damage to the trailing half must redraw the leading wide glyph too.
+  if (x0 > 0) x0--;
   if (x1 >= screen_width)
     x1 = screen_width;
 
@@ -731,6 +734,21 @@ static void set_foreground(NSGraphicsContext *gc, unsigned char color, unsigned 
           } else {
             encoding = font_encoding;
             f = font;
+          }
+          if (ch->ch >= 0x80 && ![[f coveredCharacterSet] characterIsMember:ch->ch]) {
+            if (!glyphRenderer) glyphRenderer = [TerminalGlyphRenderer new];
+            CGFloat red, green, blue;
+            DPScurrentrgbcolor(cur, &red, &green, &blue);
+            NSUInteger columns = (ix + 1 < screen_width && ch[1].ch == MULTI_CELL_GLYPH) ? 2 : 1;
+            NSString *text = [NSString stringWithCharacters:&ch->ch length:1];
+            NSImage *image = [glyphRenderer imageForString:text font:f
+                cellSize:NSMakeSize(fx, fy) baseline:fy0 columns:columns
+                color:[NSColor colorWithCalibratedRed:red green:green blue:blue alpha:1]];
+            if (image) {
+              [image drawInRect:NSMakeRect(scr_x, scr_y, fx * columns, fy)
+                  fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1];
+              continue;
+            }
           }
           if (f != current_font) {
             /* ~190 cycles/change */
@@ -1307,81 +1325,26 @@ static void set_foreground(NSGraphicsContext *gc, unsigned char color, unsigned 
 
 - (NSString *)_selectionAsString
 {
-  int ofs = alloc_sb_depth * screen_width;
-  NSMutableString *mstr;
-  NSString *tmp;
-  unichar buf[32];
-  unichar ch;
-  int len, ws_len;
-  int i, j;
-
-  if (selection.length == 0)
-    return nil;
-
-  mstr = [[NSMutableString alloc] init];
-  j = selection.location + selection.length;
-  len = 0;
-  for (i = selection.location; i < j; i++) {
-    ws_len = 0;
-    while (1) {
-      if (i < 0)
-        ch = scrollback[ofs + i].ch;
-      else
-        ch = screen[i].ch;
-
-      if (ch != ' ' && ch != 0 && ch != MULTI_CELL_GLYPH)
-        break;
-
-      ws_len++;
-      i++;
-
-      if (i % screen_width == 0) {
-        if (i > j) {
-          ws_len = 0; /* make sure we break out of the outer loop */
-          break;
-        }
-        if (len) {
-          tmp = [[NSString alloc] initWithCharacters:buf length:len];
-          [mstr appendString:tmp];
-          DESTROY(tmp);
-          len = 0;
-        }
-        [mstr appendString:@"\n"];
-        ws_len = 0;
-        continue;
-      }
+  if (!selection.length) return nil;
+  int first = MAX(selection.location, -curr_sb_depth * screen_width);
+  int end = MIN(selection.location + selection.length, screen_width * screen_height);
+  NSMutableString *result = [NSMutableString string];
+  NSMutableString *line = [NSMutableString string];
+  for (int i = first; i < end; i++) {
+    screen_char_t cell = i < 0 ? scrollback[alloc_sb_depth * screen_width + i] : screen[i];
+    if (cell.ch != MULTI_CELL_GLYPH) {
+      unichar code = cell.ch ? cell.ch : ' ';
+      [line appendString:[NSString stringWithCharacters:&code length:1]];
     }
-
-    i -= ws_len;
-
-    for (; i < j && ws_len; i++, ws_len--) {
-      buf[len++] = ' ';
-      if (len == 32) {
-        tmp = [[NSString alloc] initWithCharacters:buf length:32];
-        [mstr appendString:tmp];
-        DESTROY(tmp);
-        len = 0;
-      }
-    }
-    if (i >= j)
-      break;
-
-    buf[len++] = ch;
-    if (len == 32) {
-      tmp = [[NSString alloc] initWithCharacters:buf length:32];
-      [mstr appendString:tmp];
-      DESTROY(tmp);
-      len = 0;
+    if ((i + 1) % screen_width == 0 || i + 1 == end) {
+      NSUInteger length = [line length];
+      while (length && [line characterAtIndex:length - 1] == ' ') length--;
+      [result appendString:[line substringToIndex:length]];
+      if (i + 1 < end) [result appendString:@"\n"];
+      [line setString:@""];
     }
   }
-
-  if (len) {
-    tmp = [[NSString alloc] initWithCharacters:buf length:len];
-    [mstr appendString:tmp];
-    DESTROY(tmp);
-  }
-
-  return AUTORELEASE(mstr);
+  return result;
 }
 
 - (void)_setSelection:(struct selection_range)s
@@ -2434,6 +2397,7 @@ static int handled_mask = (NSDragOperationCopy | NSDragOperationPrivate | NSDrag
   [self closeProgram];
 
   DESTROY(terminalParser);
+  DESTROY(glyphRenderer);
 
   [scroller setTarget:nil];
   DESTROY(scroller);
