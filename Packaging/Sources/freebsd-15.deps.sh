@@ -1,4 +1,5 @@
 BUILD_TOOLS="
+    zig015
     git
     cmake
     gmake
