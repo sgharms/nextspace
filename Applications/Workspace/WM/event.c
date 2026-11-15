@@ -422,10 +422,11 @@ void WMRunLoop_V1()
   // X connection file descriptor
   xfd = CFFileDescriptorCreate(kCFAllocatorDefault, ConnectionNumber(dpy), true,
                                _runLoopHandleEvent, NULL);
-  CFFileDescriptorEnableCallBacks(xfd, kCFFileDescriptorReadCallBack);
-
   xfd_source = CFFileDescriptorCreateRunLoopSource(kCFAllocatorDefault, xfd, 0);
   CFRunLoopAddSource(run_loop, xfd_source, kCFRunLoopDefaultMode);
+  /* A readable X socket can dispatch immediately. Schedule the source first:
+   * the FreeBSD CF descriptor handler signals source0 and wakes its run loop. */
+  CFFileDescriptorEnableCallBacks(xfd, kCFFileDescriptorReadCallBack);
   CFRelease(xfd_source);
   CFRelease(xfd);
 
