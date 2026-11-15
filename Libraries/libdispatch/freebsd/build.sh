@@ -4,6 +4,7 @@ set -eu
 build_root=$1
 project_dir=$2
 dest_dir=${3:-}
+prefix=${4:-/usr/local/NextSpace}
 archive="$build_root/libdispatch-freebsd-5.10.1.tar.gz"
 expected=affa3544b0fdb60f8f175bc0d2846177436d5848ef8ca73e3e560d23986f38b3
 if [ ! -f "$archive" ]; then
@@ -25,8 +26,8 @@ cmake -S "$work" -B "$work/_build" \
     -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
     -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=OFF \
     -DINSTALL_PRIVATE_HEADERS=YES -DCMAKE_SKIP_RPATH=ON \
-    -DCMAKE_INSTALL_PREFIX=/usr/NextSpace \
+    -DCMAKE_INSTALL_PREFIX="$prefix" \
     -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_INSTALL_MANDIR=Documentation/man
 cmake --build "$work/_build" -j 2
 DESTDIR="$dest_dir" cmake --install "$work/_build"
-[ -f "$dest_dir/usr/NextSpace/lib/libdispatch.so.1.3" ]
+[ -f "$dest_dir$prefix/lib/libdispatch.so.1.3" ]

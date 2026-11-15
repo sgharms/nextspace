@@ -3,7 +3,7 @@
 . ../environment.sh
 
 if [ "${OS_ID}" = "freebsd" ]; then
-    sh "${PROJECT_DIR}/Libraries/libdispatch/freebsd/build.sh" "${BUILD_ROOT}" "${PROJECT_DIR}" "${DEST_DIR}" || exit 1
+    sh "${PROJECT_DIR}/Libraries/libdispatch/freebsd/build.sh" "${BUILD_ROOT}" "${PROJECT_DIR}" "${DEST_DIR}" "${NEXTSPACE_PREFIX}" || exit 1
     exit 0
 fi
 

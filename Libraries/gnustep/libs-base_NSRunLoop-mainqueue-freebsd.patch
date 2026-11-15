@@ -1,6 +1,6 @@
 --- Source/NSRunLoop.m.orig	2026-11-13 11:31:23.549722000 -0500
 +++ Source/NSRunLoop.m	2026-11-13 11:50:24.114258000 -0500
-@@ -400,7 +400,47 @@
+@@ -400,7 +400,49 @@
   * may go away in later releases (in which case we will use another library)
   */
  #pragma clang diagnostic ignored "-Wimplicit-function-declaration"
@@ -15,9 +15,11 @@
 +/* On FreeBSD the main-queue wakeup handle depends on which libdispatch is
 + * loaded.  The swift-corelibs build hands back a kqueue holding one
 + * EVFILT_USER knote (readable until kevent()ed); a pipe-based build may hand
-+ * back a packed (rfd<<32|wfd) pair.  Declare the widest return type and sort
-+ * it out at runtime. */
++ * back a packed (rfd<<32|wfd) pair.  Use the private header declaration
++ * when available; older public-only headers need the widest return type. */
++#ifndef DISPATCH_CF_SPI_VERSION
 +extern uint64_t _dispatch_get_main_queue_handle_4CF(void);
++#endif
 +
 +/* fstat(2) reports a kqueue as S_IFIFO, so a pipe and a kqueue cannot be
 + * told apart that way; kevent(2) on anything but a kqueue fails (EINVAL). */
@@ -48,7 +50,7 @@
  @interface GSMainQueueDrainer : NSObject <RunLoopEvents>
  + (void*) mainQueueFileDescriptor;
  @end
-@@ -411,7 +451,11 @@
+@@ -411,7 +453,11 @@
  #if HAVE_DISPATCH_GET_MAIN_QUEUE_HANDLE_NP
    return (void*)(uintptr_t)dispatch_get_main_queue_handle_np();
  #elif HAVE__DISPATCH_GET_MAIN_QUEUE_HANDLE_4CF
@@ -60,7 +62,7 @@
  #else
  #error libdispatch missing main queue handle function
  #endif
-@@ -430,6 +474,27 @@
+@@ -430,6 +476,27 @@
    int fd = (int)(intptr_t)data;
    int n = eventfd_read(fd, &value);
    (void) n;

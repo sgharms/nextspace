@@ -15,8 +15,12 @@ case "$1" in
 start)
 	printf "Starting GNUstep services:"
     if [ "$UID" = "0" ];then
-        gdomap -p -a /usr/NextSpace/etc/gdomap.interfaces &
-        printf " Distributed Objects"
+        # In FreeBSD jails use the configured message ports: an inherited
+        # host IP would make gdomap compete with the host's port 538.
+        if [ "$(uname -s)" != "FreeBSD" ] || [ "$(sysctl -n security.jail.jailed)" != "1" ]; then
+            gdomap -p -a "$NS_SYSTEM/etc/gdomap.interfaces" &
+            printf " Distributed Objects"
+        fi
         gdnc --daemon -GSPublic YES &
         printf ", Distributed Notification Center"
     else
