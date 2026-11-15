@@ -25,11 +25,18 @@ static void bell(GhosttyTerminal terminal, void *userdata) { NSBeep(); }
 
 // The retained back-art renderer has a 16-color cell format. Quantize extended
 // colors here rather than misinterpreting their indices as the default color.
+static unsigned char rendererColorIndex(unsigned index)
+{
+  // TerminalView uses Linux-console BGR order; Ghostty uses ANSI RGB order.
+  static const unsigned char order[16] = {0,4,2,6,1,5,3,7,8,12,10,14,9,13,11,15};
+  return order[index & 15];
+}
+
 static unsigned char colorIndex(GhosttyStyleColor color, BOOL foregroundColor)
 {
   if (color.tag == GHOSTTY_STYLE_COLOR_NONE) return 15;
   if (color.tag == GHOSTTY_STYLE_COLOR_PALETTE && color.value.palette < 16)
-    return color.value.palette;
+    return rendererColorIndex(color.value.palette);
   unsigned r, g, b;
   if (color.tag == GHOSTTY_STYLE_COLOR_RGB) {
     r = color.value.rgb.r; g = color.value.rgb.g; b = color.value.rgb.b;
@@ -53,7 +60,7 @@ static unsigned char colorIndex(GhosttyStyleColor color, BOOL foregroundColor)
     unsigned d = dr*dr + dg*dg + db*db;
     if (d < distance) { best = i; distance = d; }
   }
-  return best;
+  return rendererColorIndex(best);
 }
 
 @implementation TerminalParser_Ghostty
@@ -178,6 +185,9 @@ static unsigned char colorIndex(GhosttyStyleColor color, BOOL foregroundColor)
 
 - (void)setCharset:(NSString *)charsetName
 {
+  // The legacy setter does not close handles when replacing one non-Latin-1 codec with another.
+  if (iconv_state) { iconv_close(iconv_state); iconv_state = NULL; }
+  if (iconv_input_state) { iconv_close(iconv_input_state); iconv_input_state = NULL; }
   [super setCharset:charsetName];
   if (outputToUTF8 && outputToUTF8 != (iconv_t)-1) iconv_close(outputToUTF8);
   outputToUTF8 = NULL;

@@ -39,13 +39,14 @@ encoded characters across reads; normal typed text and paste use the existing
 Terminal input conversion. Ghostty-backed children advertise `TERM=xterm`;
 legacy children retain `TERM=linux`.
 
-This is a VT engine upgrade. Terminal's existing display cell format still
-holds one BMP codepoint and a 16-color pair: non-BMP characters display a
-replacement glyph, combining graphemes display their leading codepoint, and
-extended colors are quantized. Italic/strikethrough/overline, clickable links,
-images, GPU rendering and shaping require separate view/renderer work.
-Kitty keyboard release reporting and mouse reporting are not wired into this
-AppKit adapter. Do not advertise full Ghostty feature parity.
+Terminal now preserves Unicode scalars and complete grapheme clusters, uses
+Fontconfig/FreeType/HarfBuzz for missing glyphs, and renders Noto Color Emoji
+through back-art bitmap compositing. See `Applications/Terminal/UNICODE.md`
+for the three implementation milestones, fonts, tests and remaining limits.
+ANSI text colors still use the existing 16-color cell palette, while emoji
+bitmaps retain their source RGB colors. This does not add GPU rendering,
+images via terminal graphics protocols, clickable links, IME configuration,
+or complete Kitty keyboard/mouse integration.
 
 ## Tests
 

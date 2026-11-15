@@ -1077,6 +1077,16 @@ static void set_foreground(NSGraphicsContext *gc, unsigned char color, unsigned 
     */
   }
   memmove(d, s, (bottom - top - rows) * screen_width * sizeof(screen_char_t));
+  if (usesGhosttyParser) {
+    // Ghostty restores a final grid after transferring history rows. The
+    // legacy pixel-copy scroll would move pixels that no longer correspond
+    // to these intermediate cells, leaving stale text after full-screen apps.
+    pending_scroll = 0;
+    draw_all = 2;
+    ADD_DIRTY(0, 0, screen_width, screen_height);
+    [self setNeedsDisplay:YES];
+    return;
+  }
   if (!curr_sb_position) {
     if (top == 0 && bottom == screen_height) {
       pending_scroll -= rows;

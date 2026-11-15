@@ -5,6 +5,28 @@
 #include <hb.h>
 #include <hb-ft.h>
 
+// FreeType BGRA bitmaps are premultiplied. Filter in that representation
+// and unpremultiply once, before compositing into AppKit's straight RGBA.
+static void samplePixel(const FT_Bitmap *bitmap, NSInteger x, NSInteger y,
+                        const CGFloat tint[3], CGFloat sample[4])
+{
+  sample[0] = sample[1] = sample[2] = sample[3] = 0;
+  if (x < 0 || y < 0 || x >= bitmap->width || y >= bitmap->rows) return;
+  const unsigned char *row = bitmap->buffer +
+      (bitmap->pitch >= 0 ? y : bitmap->rows - 1 - y) * abs(bitmap->pitch);
+  if (bitmap->pixel_mode == FT_PIXEL_MODE_BGRA) {
+    sample[0] = row[x*4+2] / 255.0;
+    sample[1] = row[x*4+1] / 255.0;
+    sample[2] = row[x*4] / 255.0;
+    sample[3] = row[x*4+3] / 255.0;
+  } else {
+    CGFloat alpha = bitmap->pixel_mode == FT_PIXEL_MODE_MONO ?
+        ((row[x/8] & (0x80 >> (x%8))) ? 1 : 0) : row[x] / 255.0;
+    for (int c=0; c<3; c++) sample[c] = tint[c] * alpha;
+    sample[3] = alpha;
+  }
+}
+
 @implementation TerminalGlyphRenderer
 - (id)init
 {
@@ -37,7 +59,13 @@
   NSUInteger count = [utf32 length] / sizeof(uint32_t);
   if (!count) return nil;
   FcCharSet *charset = FcCharSetCreate();
-  for (NSUInteger i = 0; i < count; i++) FcCharSetAddChar(charset, scalars[i]);
+  BOOL textPresentation = NO;
+  for (NSUInteger i = 0; i < count; i++) {
+    if (scalars[i] == 0xfe0e) textPresentation = YES;
+    // Select a font for visible characters, not joining/variation controls.
+    if (scalars[i] != 0x200d && !(scalars[i] >= 0xfe00 && scalars[i] <= 0xfe0f))
+      FcCharSetAddChar(charset, scalars[i]);
+  }
   FcPattern *pattern = FcPatternCreate();
   BOOL emoji = NO;
   for (NSUInteger i = 0; i < count; i++)
@@ -101,21 +129,35 @@
     CGFloat left = pen + (positions[i].x_offset / 64.0 + slot->bitmap_left) * scale;
     CGFloat top = height - baseline - (positions[i].y_offset / 64.0 + slot->bitmap_top) * scale;
     if (source->pixel_mode != FT_PIXEL_MODE_GRAY && source->pixel_mode != FT_PIXEL_MODE_MONO && source->pixel_mode != FT_PIXEL_MODE_BGRA) continue;
-    for (NSInteger dy = MAX(0, floor(top)); dy < MIN(height, ceil(top + source->rows * scale)); dy++) {
-      unsigned sy = MIN(source->rows - 1, MAX(0, floor((dy + 0.5 - top) / scale)));
-      const unsigned char *row = source->buffer +
-          (source->pitch >= 0 ? sy : source->rows - 1 - sy) * abs(source->pitch);
-      for (NSInteger dx = MAX(0, floor(left)); dx < MIN(width, ceil(left + source->width * scale)); dx++) {
-        unsigned sx = MIN(source->width - 1, MAX(0, floor((dx + 0.5 - left) / scale)));
-        CGFloat red = [color redComponent], green = [color greenComponent], blue = [color blueComponent], alpha;
-        if (source->pixel_mode == FT_PIXEL_MODE_BGRA) {
-          alpha = row[sx*4+3] / 255.0;
-          // Milestone two shapes complete emoji but keeps their raster grayscale.
-          CGFloat luminance = alpha > 0 ? (0.2126*row[sx*4+2] + 0.7152*row[sx*4+1] + 0.0722*row[sx*4]) / (255.0*alpha) : 0;
-          red = green = blue = luminance;
-        } else if (source->pixel_mode == FT_PIXEL_MODE_MONO) {
-          alpha = (row[sx/8] & (0x80 >> (sx%8))) ? 1 : 0;
-        } else alpha = row[sx] / 255.0;
+    CGFloat glyphScale = scale;
+    if (source->pixel_mode == FT_PIXEL_MODE_BGRA && glyphCount == 1) {
+      // Color fonts commonly have a single large bitmap strike. Fit the
+      // complete image into its cells without cropping its bottom edge.
+      glyphScale = MIN(scale, MIN(width / (CGFloat)MAX(1,source->width), height / (CGFloat)MAX(1,source->rows)));
+      left = (width - source->width * glyphScale) / 2;
+      top = (height - source->rows * glyphScale) / 2;
+    }
+    CGFloat tint[3] = {[color redComponent], [color greenComponent], [color blueComponent]};
+    for (NSInteger dy = MAX(0, floor(top)); dy < MIN(height, ceil(top + source->rows * glyphScale)); dy++) {
+      CGFloat sy = (dy + 0.5 - top) / glyphScale - 0.5;
+      NSInteger y0 = floor(sy); CGFloat wy = sy - y0;
+      for (NSInteger dx = MAX(0, floor(left)); dx < MIN(width, ceil(left + source->width * glyphScale)); dx++) {
+        CGFloat sx = (dx + 0.5 - left) / glyphScale - 0.5;
+        NSInteger x0 = floor(sx); CGFloat wx = sx - x0;
+        CGFloat filtered[4] = {0,0,0,0};
+        for (int yy=0; yy<2; yy++) for (int xx=0; xx<2; xx++) {
+          CGFloat sample[4]; samplePixel(source,x0+xx,y0+yy,tint,sample);
+          CGFloat weight = (xx ? wx : 1-wx) * (yy ? wy : 1-wy);
+          for (int c=0; c<4; c++) filtered[c] += sample[c]*weight;
+        }
+        CGFloat alpha = filtered[3];
+        CGFloat red = alpha ? filtered[0]/alpha : 0;
+        CGFloat green = alpha ? filtered[1]/alpha : 0;
+        CGFloat blue = alpha ? filtered[2]/alpha : 0;
+        if (source->pixel_mode == FT_PIXEL_MODE_BGRA && textPresentation) {
+          // Explicit VS15 requests text presentation even with a color-only font.
+          red = green = blue = 0.2126*red + 0.7152*green + 0.0722*blue;
+        }
         if (!alpha) continue;
         unsigned char *destination = pixels + (dy * width + dx) * 4;
         CGFloat oldAlpha = destination[3] / 255.0;

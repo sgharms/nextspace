@@ -67,9 +67,9 @@ int main(void) {
   feed(parser, "hello");
   assert(screen->cells[0].ch=='h' && screen->cells[4].ch=='o' && screen->cx==5);
   feed(parser, "\033[2J\033[H\033[1;31mR\033[0m");
-  assert(screen->cells[0].ch=='R' && (screen->cells[0].color&15)==1 && (screen->cells[0].attr&3)==2);
+  assert(screen->cells[0].ch=='R' && (screen->cells[0].color&15)==4 && (screen->cells[0].attr&3)==2);
   feed(parser, "\033[H\033[41m \033[0m");
-  assert((screen->cells[0].color>>4)==1);
+  assert((screen->cells[0].color>>4)==4);
   feed(parser, "\033[H\033[2J\033]2;Ghostty test\007");
   assert([screen->title isEqualToString:@"Ghostty test"]);
   feed(parser, "\033[?25l"); assert(!screen->visible);

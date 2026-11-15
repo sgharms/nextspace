@@ -22,6 +22,7 @@
   if (!sentBytes) sentBytes = [NSMutableData new];
   [sentBytes appendBytes:bytes length:length];
 }
+- (void)assertSnapshotScrollInvalidation { assert(pending_scroll == 0); }
 - (NSData *)sentBytes { return sentBytes; }
 - (void)clearSentBytes { [sentBytes setLength:0]; }
 - (void)testGraphemeCollection {
@@ -35,6 +36,18 @@
   assert([graphemeTexts count] <= limit);
 }
 @end
+
+static NSUInteger coloredPixels(NSImage *image)
+{
+  NSBitmapImageRep *bitmap = [[image representations] objectAtIndex:0];
+  unsigned char *pixels = [bitmap bitmapData];
+  NSUInteger colored = 0;
+  for (NSInteger y=0; y<[bitmap pixelsHigh]; y++) for (NSInteger x=0; x<[bitmap pixelsWide]; x++) {
+    unsigned char *p = pixels + y*[bitmap bytesPerRow] + x*4;
+    if (p[3] > 32 && (abs((int)p[0]-p[1]) > 15 || abs((int)p[1]-p[2]) > 15)) colored++;
+  }
+  return colored;
+}
 
 int main(int argc, char **argv)
 {
@@ -97,10 +110,51 @@ int main(int argc, char **argv)
     assert([renderer imageForString:cluster font:font cellSize:NSMakeSize(12,24)
         baseline:4 columns:2 color:[NSColor blackColor]]);
   }
+  for (NSNumber *size in @[@12,@20,@32]) {
+    NSFont *sizedFont = [NSFont fontWithName:@"Keith-Medium" size:[size doubleValue]];
+    for (NSString *cluster in @[@"😀", woman, @"🇯🇵", @"❤️"]) {
+      NSImage *image = [renderer imageForString:cluster font:sizedFont
+          cellSize:NSMakeSize([size doubleValue]*0.6,[size doubleValue]*1.2)
+          baseline:[size doubleValue]*0.2 columns:2 color:[NSColor blackColor]];
+      assert(image && coloredPixels(image) > 4);
+    }
+  }
+  NSImage *textEmoji = [renderer imageForString:@"😀\ufe0e" font:font
+      cellSize:NSMakeSize(12,24) baseline:4 columns:2 color:[NSColor blackColor]];
+  assert(textEmoji && coloredPixels(textEmoji) == 0);
+  NSImage *joined = [renderer imageForString:woman font:font
+      cellSize:NSMakeSize(12,24) baseline:4 columns:2 color:[NSColor blackColor]];
+  NSImage *unjoined = [renderer imageForString:@"👩" font:font
+      cellSize:NSMakeSize(12,24) baseline:4 columns:2 color:[NSColor blackColor]];
+  NSBitmapImageRep *joinedBits = [[joined representations] objectAtIndex:0];
+  NSBitmapImageRep *unjoinedBits = [[unjoined representations] objectAtIndex:0];
+  assert(![[NSData dataWithBytes:[joinedBits bitmapData] length:[joinedBits bytesPerRow]*[joinedBits pixelsHigh]]
+      isEqualToData:[NSData dataWithBytes:[unjoinedBits bitmapData] length:[unjoinedBits bytesPerRow]*[unjoinedBits pixelsHigh]]]);
+  [[view terminalParser] processData:[clear bytes] length:[clear length]];
+  [[view terminalParser] setCharset:@"SHIFT_JIS"];
+  const unsigned char japanese[] = {0x93,0xfa}; // 日 in Shift-JIS
+  [[view terminalParser] processByte:japanese[0]];
+  [[view terminalParser] processByte:japanese[1]];
+  [view setSelectedRange:NSMakeRange(0,2)];
+  assert([[view _selectionAsString] isEqualToString:@"日"]);
+  [view clearSentBytes];
+  [[view terminalParser] sendString:@"日"];
+  assert([[view sentBytes] isEqualToData:[NSData dataWithBytes:japanese length:sizeof(japanese)]]);
+  [[view terminalParser] setCharset:@"UTF-8"];
+  [view setSelectedRange:NSMakeRange(0,0)];
+  NSMutableString *longCluster = [NSMutableString stringWithString:@"e"];
+  for (int i=0; i<40; i++) [longCluster appendString:@"\u0301"];
+  [[view terminalParser] processData:[clear bytes] length:[clear length]];
+  NSData *longBytes = [longCluster dataUsingEncoding:NSUTF8StringEncoding];
+  [[view terminalParser] processData:[longBytes bytes] length:[longBytes length]];
+  [view setSelectedRange:NSMakeRange(0,1)];
+  assert([[view _selectionAsString] isEqualToString:longCluster]);
+  [view setSelectedRange:NSMakeRange(0,0)];
   NSMutableString *lines = [NSMutableString string];
   for (int i=0; i<80; i++) [lines appendFormat:@"%@\r\n", unicode];
   NSData *scrolling = [lines dataUsingEncoding:NSUTF8StringEncoding];
   [[view terminalParser] processData:[scrolling bytes] length:[scrolling length]];
+  [view assertSnapshotScrollInvalidation];
   found = [[view stringRepresentation] rangeOfString:unicode];
   assert(found.location != NSNotFound);
   [view setSelectedTextRange:found];
@@ -126,7 +180,7 @@ int main(int argc, char **argv)
     [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:12]];
     [window close];
   }
-  puts("PASS: CJK; split Unicode scalars/graphemes; paste/key input; selection/search; history growth/shrink/resize; bounded grapheme collection");
+  puts("PASS: CJK; split Unicode scalars/graphemes; paste/key input; selection/search; history growth/shrink/resize; bounded grapheme collection; color emoji at 12/20/32pt; VS15 text presentation; split Shift-JIS round trip");
   [renderer release];
   [view release];
   [pool drain];
