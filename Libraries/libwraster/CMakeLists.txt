@@ -34,6 +34,10 @@ endif()
 
 check_include_files("stdnoreturn.h" HAVE_STDNORETURN)
 
+# Set the FreeBSD dependency paths before probing JPEG as well as other formats.
+set(CMAKE_C_FLAGS "-I/usr/local/include")
+set(CMAKE_EXE_LINKER_FLAGS "-L/usr/local/lib")
+
 check_include_files("stdio.h;jpeglib.h" USE_JPEG)
 
 # find_package(GraphicsMagick COMPONENTS MagickWand)
@@ -43,8 +47,6 @@ check_include_files("stdio.h;jpeglib.h" USE_JPEG)
 #   set(MAGICK_LIBS -l${GraphicsMagick_LIBRARIES})
 # endif()
 
-set(CMAKE_C_FLAGS "-I/usr/local/include")
-set(CMAKE_EXE_LINKER_FLAGS "-L/usr/local/lib")
 check_include_files("png.h" USE_PNG)
 
 check_include_files("gif_lib.h" HAVE_GIF)
