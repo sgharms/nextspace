@@ -1,12 +1,13 @@
 --- swift-corelibs-foundation/CoreFoundation/RunLoop.subproj/CFRunLoop.c.orig	2024-05-31 00:46:27 UTC
 +++ swift-corelibs-foundation/CoreFoundation/RunLoop.subproj/CFRunLoop.c
-@@ -115,6 +115,14 @@ extern void _dispatch_main_queue_callback_4CF(void *_N
+@@ -115,6 +115,15 @@ extern void _dispatch_main_queue_callback_4CF(void *_N
  dispatch_runloop_handle_t _dispatch_get_main_queue_port_4CF(void);
  extern void _dispatch_main_queue_callback_4CF(void *_Null_unspecified msg);
  
 +#elif defined(__FreeBSD__)
 +
 +#include <sys/event.h>
++#include <errno.h>
 +#include <dlfcn.h>
 +
 +extern dispatch_runloop_handle_t _dispatch_get_main_queue_port_4CF(void);
@@ -15,7 +16,7 @@
  #else
  dispatch_runloop_handle_t _dispatch_get_main_queue_port_4CF(void);
  extern void _dispatch_main_queue_callback_4CF(void *_Null_unspecified msg);
-@@ -451,6 +459,98 @@ CF_INLINE void __CFPortSetFree(__CFPortSet portSet) {
+@@ -451,6 +460,98 @@ CF_INLINE void __CFPortSetFree(__CFPortSet portSet) {
  CF_INLINE void __CFPortSetFree(__CFPortSet portSet) {
      close(portSet);
  }
@@ -114,7 +115,7 @@
  #elif TARGET_OS_BSD
  
  #include <sys/types.h>
-@@ -823,6 +923,58 @@ static kern_return_t mk_timer_cancel(HANDLE name, Abso
+@@ -823,6 +924,58 @@ static kern_return_t mk_timer_cancel(HANDLE name, Abso
      }
      return (int)res;
  }
@@ -173,7 +174,7 @@
  #elif TARGET_OS_BSD
  /*
   * This implementation of the mk_timer_* stubs is defined with the
-@@ -1136,7 +1288,7 @@ static CFRunLoopModeRef __CFRunLoopCopyMode(CFRunLoopR
+@@ -1136,7 +1289,7 @@ static CFRunLoopModeRef __CFRunLoopCopyMode(CFRunLoopR
      if (KERN_SUCCESS != ret) CRASH("*** Unable to insert timer port into port set. (%d) ***", ret);
  #endif
      rlm->_timerPort = CFPORT_NULL;
@@ -182,7 +183,7 @@
      rlm->_timerPort = mk_timer_create(rlm->_portSet);
  #else
      rlm->_timerPort = mk_timer_create();
-@@ -2412,7 +2564,7 @@ static void __CFArmNextTimerInMode(CFRunLoopModeRef rl
+@@ -2412,7 +2565,7 @@ static void __CFArmNextTimerInMode(CFRunLoopModeRef rl
                  // <rdar://problem/14447675>
                  
                  // Cancel the mk timer
@@ -191,7 +192,7 @@
                      AbsoluteTime dummy;
                      mk_timer_cancel(rlm->_timerPort, &dummy);
                      rlm->_mkTimerArmed = false;
-@@ -2430,20 +2582,20 @@ static void __CFArmNextTimerInMode(CFRunLoopModeRef rl
+@@ -2430,20 +2583,20 @@ static void __CFArmNextTimerInMode(CFRunLoopModeRef rl
                  }
                  
                  // Arm the mk timer
@@ -215,7 +216,7 @@
                  AbsoluteTime dummy;
                  mk_timer_cancel(rlm->_timerPort, &dummy);
                  rlm->_mkTimerArmed = false;
-@@ -2916,6 +3068,56 @@ static Boolean __CFRunLoopWaitForMultipleObjects(__CFP
+@@ -2916,6 +3069,65 @@ static Boolean __CFRunLoopWaitForMultipleObjects(__CFP
      return result;
  }
  
@@ -234,12 +235,18 @@
 +    struct kevent kev;
 +    if (portSet != CFPORTSET_NULL) {
 +        // Find out which port has an event waiting.
-+        int r = kevent(portSet, NULL, 0, &kev, 1, (timeout == TIMEOUT_INFINITY) ? NULL : &poll_ts);
++        int r;
++        do {
++            r = kevent(portSet, NULL, 0, &kev, 1, (timeout == TIMEOUT_INFINITY) ? NULL : &poll_ts);
++        } while (r == -1 && errno == EINTR);
 +        CFRUNLOOP_WAKEUP(r);
 +        if (r == 1) {
 +            int kq2 = (int)kev.ident;
 +            // Receive the event.
-+            int r2 = kevent(kq2, NULL, 0, &kev, 1, &poll_ts);
++            int r2;
++            do {
++                r2 = kevent(kq2, NULL, 0, &kev, 1, &poll_ts);
++            } while (r2 == -1 && errno == EINTR);
 +            if (r2 == 1) {
 +                *livePort = kq2;
 +                return true;
@@ -256,7 +263,10 @@
 +            return false;
 +        }
 +    } else {
-+        int r = kevent(singlePort, NULL, 0, &kev, 1, (timeout == TIMEOUT_INFINITY) ? NULL : &poll_ts);
++        int r;
++        do {
++            r = kevent(singlePort, NULL, 0, &kev, 1, (timeout == TIMEOUT_INFINITY) ? NULL : &poll_ts);
++        } while (r == -1 && errno == EINTR);
 +        CFRUNLOOP_WAKEUP(r);
 +        if (r == 1) {
 +            *livePort = singlePort;
@@ -272,7 +282,7 @@
  #endif
  
  /* rl, rlm are locked on entrance and exit */
-@@ -3034,6 +3236,10 @@ static int32_t __CFRunLoopRun(CFRunLoopRef rl, CFRunLo
+@@ -3034,6 +3246,10 @@ static int32_t __CFRunLoopRun(CFRunLoopRef rl, CFRunLo
              if (__CFRunLoopWaitForMultipleObjects(NULL, &dispatchPort, 0, 0, &livePort, NULL)) {
                  goto handle_msg;
              }
@@ -283,7 +293,7 @@
  #elif TARGET_OS_BSD
              if (__CFRunLoopServiceFileDescriptors(CFPORTSET_NULL, dispatchPort, 0, &livePort)) {
                  goto handle_msg;
-@@ -3095,6 +3301,8 @@ static int32_t __CFRunLoopRun(CFRunLoopRef rl, CFRunLo
+@@ -3095,6 +3311,8 @@ static int32_t __CFRunLoopRun(CFRunLoopRef rl, CFRunLo
          __CFRunLoopWaitForMultipleObjects(waitSet, NULL, poll ? 0 : TIMEOUT_INFINITY, rlm->_msgQMask, &livePort, &windowsMessageReceived);
  #elif TARGET_OS_LINUX
          __CFRunLoopServiceFileDescriptors(waitSet, CFPORT_NULL, poll ? 0 : TIMEOUT_INFINITY, &livePort);
@@ -292,7 +302,7 @@
  #elif TARGET_OS_BSD
          __CFRunLoopServiceFileDescriptors(waitSet, CFPORT_NULL, poll ? 0 : TIMEOUT_INFINITY, &livePort);
  #else
-@@ -3406,6 +3614,9 @@ void CFRunLoopWakeUp(CFRunLoopRef rl) {
+@@ -3406,6 +3624,9 @@ void CFRunLoopWakeUp(CFRunLoopRef rl) {
      CFAssert1(0 == ret, __kCFLogAssertion, "%s(): Unable to send wake message to eventfd", __PRETTY_FUNCTION__);
  #elif TARGET_OS_WIN32
      SetEvent(rl->_wakeUpPort);
@@ -302,7 +312,7 @@
  #elif TARGET_OS_BSD
      __CFPortTrigger(rl->_wakeUpPort);
  #else
-@@ -4131,6 +4342,10 @@ CFRunLoopSourceRef CFRunLoopSourceCreate(CFAllocatorRe
+@@ -4131,6 +4352,10 @@ CFRunLoopSourceRef CFRunLoopSourceCreate(CFAllocatorRe
  	size = sizeof(CFRunLoopSourceContext);
  	break;
      case 1:
@@ -313,7 +323,7 @@
  	size = sizeof(CFRunLoopSourceContext1);
  	break;
      }
-@@ -4275,7 +4490,7 @@ static CFStringRef __CFRunLoopObserverCopyDescription(
+@@ -4275,7 +4500,7 @@ static CFStringRef __CFRunLoopObserverCopyDescription(
      }
  #if TARGET_OS_WIN32
      result = CFStringCreateWithFormat(kCFAllocatorSystemDefault, NULL, CFSTR("<CFRunLoopObserver %p [%p]>{valid = %s, activities = 0x%x, repeats = %s, order = %d, callout = %p, context = %@}"), cf, CFGetAllocator(rlo), __CFIsValid(rlo) ? "Yes" : "No", rlo->_activities, __CFRunLoopObserverRepeats(rlo) ? "Yes" : "No", rlo->_order, rlo->_callout, contextDesc);    

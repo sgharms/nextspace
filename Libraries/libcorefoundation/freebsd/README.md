@@ -31,8 +31,36 @@ vendored patches rather than driving the full `lang/swift510` port through
 `bsdmake patch`, and it does NOT rebuild/reinstall libdispatch (the existing
 stage-0 libdispatch is kept, so the main-queue drainer fix is undisturbed).
 
+## Interrupted waits and host suspend/resume
+
+The FreeBSD CFRunLoop waits retry `kevent()` only when it returns `-1` with
+`errno == EINTR`. Host resume can interrupt the blocking port-set wait;
+treating every negative return as HALT previously killed Workspace with
+SIGILL. A physical host core confirmed errno 4 (EINTR), rather than EBADF.
+The retry applies to port-set, ready-port, and single-port waits. Other
+errors retain their existing fatal handling. These calls use zero or infinite
+timeouts, so retrying does not extend a finite timeout.
+
+A focused regression uses SIGUSR1 without SA_RESTART to interrupt a real
+run-loop worker, then verifies that a source callback still runs:
+
+```sh
+clang -fblocks -F/usr/local/NextSpace/Frameworks \
+  -I/usr/local/NextSpace/include \
+  Libraries/libcorefoundation/freebsd/tests/runloop-eintr.c \
+  -L/usr/local/NextSpace/lib -lCoreFoundation -ldispatch -lpthread -lm \
+  -o /tmp/runloop-eintr
+env LD_LIBRARY_PATH=/usr/local/NextSpace/lib:/Library/Libraries \
+  timeout 10 /tmp/runloop-eintr
+```
+
+Unfixed libraries exit on SIGILL; fixed libraries report 25 signals,
+1 callback, handled-source result 4, and exit 0. A CF worker thread teardown
+warning may also be emitted. Physical host verification additionally confirmed
+that the same Workspace process survived S3 suspend/resume and passed window
+mapping, resizing and keyboard-focus checks afterward.
+
 ## Prefix note
 
-Installs under `/usr/NextSpace` to match the rest of this Packaging build.
-Migrating the whole tree to `/usr/local/NextSpace` (FreeBSD convention, what
-developer-release-1.03 uses) is tracked separately in TODO.md.
+The current FreeBSD Packaging build uses `/usr/local/NextSpace`, with
+GNUstep local-domain libraries under `/Library/Libraries`.
