@@ -81,4 +81,11 @@ $CP_CMD ${CORE_SOURCES}/usr/NextSpace/bin/* $DEST_DIR${NEXTSPACE_PREFIX}/bin/
 if ! [ -d $DEST_DIR/usr/share ];then
 	$MKDIR_CMD -v $DEST_DIR/usr/share
 fi
-$CP_CMD ${CORE_SOURCES}/usr/share/* $DEST_DIR/usr/share/
+# Copy directory contents into an explicit directory destination. FreeBSD
+# hosts may already symlink /usr/share/icons to /usr/local/share/icons;
+# copying the directory itself with cp -R fails on that existing symlink.
+for resource_dir in "${CORE_SOURCES}"/usr/share/*; do
+    resource_name=$(basename "$resource_dir")
+    $MKDIR_CMD "$DEST_DIR/usr/share/$resource_name"
+    $CP_CMD "$resource_dir/." "$DEST_DIR/usr/share/$resource_name/" || exit 1
+done
