@@ -45,6 +45,7 @@
 #import "TerminalWindow.h"
 #import "TerminalView.h"
 #import "TerminalGlyphRenderer.h"
+#import "TerminalColors.h"
 #ifdef USE_GHOSTTY_VT
 #import "TerminalParser_Ghostty.h"
 #endif
@@ -371,6 +372,20 @@ static void set_foreground(NSGraphicsContext *gc, unsigned char color, unsigned 
   DPSsethsbcolor(gc, h, s, b);
 }
 
+static uint32_t rgbFromHSB(CGFloat hue, CGFloat saturation, CGFloat brightness)
+{
+  NSColor *rgb = [[NSColor colorWithCalibratedHue:hue saturation:saturation
+      brightness:brightness alpha:1] colorUsingColorSpaceName:NSCalibratedRGBColorSpace];
+  return TerminalRGB(lround([rgb redComponent] * 255), lround([rgb greenComponent] * 255),
+                     lround([rgb blueComponent] * 255));
+}
+
+static void setRGB(NSGraphicsContext *context, uint32_t rgb)
+{
+  DPSsetrgbcolor(context, ((rgb >> 16) & 255) / 255.0,
+      ((rgb >> 8) & 255) / 255.0, (rgb & 255) / 255.0);
+}
+
 - (void)updateColors:(Defaults *)prefs
 {
   NSColor *winBG, *winSel, *winText, *winBlink, *winBold, *invBG, *invFG;
@@ -430,6 +445,16 @@ static void set_foreground(NSGraphicsContext *gc, unsigned char color, unsigned 
   NSGraphicsContext *cur = GSCurrentContext();
   int x0, y0, x1, y1;
   NSFont *f, *current_font = nil;
+  TerminalColorDefaults fullColorDefaults = {
+    .fg = rgbFromHSB(TEXT_NORM_H, TEXT_NORM_S, TEXT_NORM_B),
+    .bg = rgbFromHSB(WIN_BG_H, WIN_BG_S, WIN_BG_B),
+    .selection = rgbFromHSB(WIN_SEL_H, WIN_SEL_S, WIN_SEL_B),
+    .bold = rgbFromHSB(TEXT_BOLD_H, TEXT_BOLD_S, TEXT_BOLD_B),
+    .blink = rgbFromHSB(TEXT_BLINK_H, TEXT_BLINK_S, TEXT_BLINK_B),
+    .inverseForeground = rgbFromHSB(INV_FG_H, INV_FG_S, INV_FG_B),
+    .inverseBackground = rgbFromHSB(INV_BG_H, INV_BG_S, INV_BG_B)
+  };
+
 
   NSDebugLLog(@"draw", @"drawRect: (%g %g)+(%g %g) %i\n", r.origin.x, r.origin.y, r.size.width,
               r.size.height, draw_all);
@@ -503,6 +528,8 @@ static void set_foreground(NSGraphicsContext *gc, unsigned char color, unsigned 
 
     /* setting the color is slow, so we try to avoid it */
     unsigned char last_color, color, last_attr;
+    uint32_t last_full_background = 0;
+    BOOL last_was_full = NO;
 
 #define R(scr_x, scr_y, fx, fy) DPSrectfill(cur, scr_x, scr_y, fx, fy)
 
@@ -548,7 +575,18 @@ static void set_foreground(NSGraphicsContext *gc, unsigned char color, unsigned 
 
         scr_x = ix * fx + border_x;
 
-        if (ch->attr & 0x8) {  //------------------------------------ BG INVERSE
+        if (TerminalCellUsesFullColors(*ch)) {
+          uint32_t backgroundRGB = TerminalResolveColors(*ch, fullColorDefaults).bg;
+          if (!last_was_full || backgroundRGB != last_full_background) {
+            if (start_x != -1) {
+              R(start_x, scr_y, scr_x - start_x, fy);
+              start_x = scr_x;
+            }
+            setRGB(cur, backgroundRGB);
+            last_full_background = backgroundRGB;
+          }
+          last_color = last_attr = 255; // invalidate the legacy color cache
+        } else if (ch->attr & 0x8) {  //------------------------------------ BG INVERSE
           color = ch->color & 0x0f;
           if (ch->attr & 0x40) {
             color ^= 0xf0;
@@ -622,6 +660,7 @@ static void set_foreground(NSGraphicsContext *gc, unsigned char color, unsigned 
           }
         }
 
+        last_was_full = TerminalCellUsesFullColors(*ch);
         if (start_x == -1) {
           start_x = scr_x;
         }
@@ -659,8 +698,11 @@ static void set_foreground(NSGraphicsContext *gc, unsigned char color, unsigned 
 
         //--- FOREGROUND
         /* ~1700 cycles/change */
-        if ((ch->attr & 0x02) || (ch->ch != 0 && ch->ch != 32)) {
-          if (ch->attr & 0x8) {  //-------------------------------- FG INVERSE
+        if ((ch->attr & 0x06) || (ch->ch != 0 && ch->ch != 32)) {
+          if (TerminalCellUsesFullColors(*ch)) {
+            setRGB(cur, TerminalResolveColors(*ch, fullColorDefaults).fg);
+            last_color = last_attr = 255;
+          } else if (ch->attr & 0x8) {  //-------------------------------- FG INVERSE
             color = ch->color & 0xf0;
             if (ch->attr & 0x40) {
               color ^= 0x0f;
@@ -726,11 +768,11 @@ static void set_foreground(NSGraphicsContext *gc, unsigned char color, unsigned 
         }
 
         //--- FONTS & ENCODING
-        if (ch->ch != 0 && ch->ch != 32 && ch->ch != MULTI_CELL_GLYPH) {
+        if (!(ch->attr & 0x20) && ch->ch != 0 && ch->ch != 32 && ch->ch != MULTI_CELL_GLYPH) {
           total_draw++;
           if ((ch->attr & 3) == 2) {
             f = boldFont;
-            if ((ch->color & 0x0f) == 15) {
+            if (!TerminalCellUsesFullColors(*ch) && (ch->color & 0x0f) == 15) {
               DPSsethsbcolor(cur, TEXT_BOLD_H, TEXT_BOLD_S, TEXT_BOLD_B);
             }
           } else {
@@ -778,7 +820,7 @@ static void set_foreground(NSGraphicsContext *gc, unsigned char color, unsigned 
         }
 
         //--- UNDERLINE
-        if (ch->attr & 0x4) {
+        if ((ch->attr & 0x4) && !(ch->attr & 0x20)) {
           DPSrectfill(cur, scr_x, scr_y, fx, 1);
         }
       }
@@ -914,6 +956,7 @@ static void set_foreground(NSGraphicsContext *gc, unsigned char color, unsigned 
   s = &SCREEN(x, y);
   if (!usesGhosttyParser) {
     ch.grapheme = 0;
+    ch.foregroundColor = ch.backgroundColor = 0;
   }
   ch.attr |= 0x80;
   for (i = 0; i < c; i++) {
@@ -940,6 +983,7 @@ static void set_foreground(NSGraphicsContext *gc, unsigned char color, unsigned 
   s = &SCREEN(ofs, 0);
   if (!usesGhosttyParser) {
     ch.grapheme = 0;
+    ch.foregroundColor = ch.backgroundColor = 0;
   }
   ch.attr |= 0x80;
   for (i = 0; i < c; i++) {
@@ -2031,11 +2075,15 @@ static void set_foreground(NSGraphicsContext *gc, unsigned char color, unsigned 
     }
 
 #ifdef USE_GHOSTTY_VT
-    if (usesGhosttyParser)
-      putenv("TERM=xterm");
-    else
+    if (usesGhosttyParser) {
+      putenv("TERM=xterm-256color");
+      putenv("COLORTERM=truecolor");
+    } else
 #endif
+    {
       putenv("TERM=linux");
+      unsetenv("COLORTERM");
+    }
     putenv("TERM_PROGRAM=GNUstep_Terminal");
 
     // fprintf(stderr, "Child process terminal: %s\n", ttyname(0));

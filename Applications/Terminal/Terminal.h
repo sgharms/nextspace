@@ -21,21 +21,36 @@ typedef struct {
   uint32_t grapheme; // opaque TerminalView text handle; zero means one scalar
   unsigned char color;
   unsigned char attr;
+  // Ghostty colors: explicit RGB or terminal default; zero means legacy cell.
+  uint32_t foregroundColor;
+  uint32_t backgroundColor;
   /*
     bits
     0,1   00000011 - 0x0-2 - intensity (0:half-bright 1:normal 2:bold)
     2     00000100 - 0x4   - underline
     3     00001000 - 0x8   - inverse
     4     00010000 - 0x10  - blink
-    5     00100000 - 0x20  - unused
+    5     00100000 - 0x20  - invisible
     6     01000000 - 0x40  - used as a selected flag internally
     7     10000000 - 0x80  - used as a dirty flag internally
   */
 } screen_char_t;
 
+// A tagged color keeps explicit black/white distinct from terminal defaults.
+#define TERMINAL_COLOR_DEFAULT UINT32_C(0x01000000)
+#define TERMINAL_COLOR_RGB UINT32_C(0x02000000)
+static inline uint32_t TerminalRGB(unsigned r, unsigned g, unsigned b)
+{
+  return TERMINAL_COLOR_RGB | (r << 16) | (g << 8) | b;
+}
+static inline int TerminalCellUsesFullColors(screen_char_t cell)
+{
+  return cell.foregroundColor != 0;
+}
 static inline int TerminalCellAppearanceEqual(screen_char_t a, screen_char_t b)
 {
   return a.ch == b.ch && a.grapheme == b.grapheme && a.color == b.color &&
+      a.foregroundColor == b.foregroundColor && a.backgroundColor == b.backgroundColor &&
       (a.attr & 0x3f) == (b.attr & 0x3f);
 }
 

@@ -89,8 +89,9 @@ the stale-pixel failure found in that check was corrected and rechecked.
 ## Remaining boundaries
 
 This does not install/configure a CJK input method, implement full bidirectional
-layout or shape entire runs across terminal cells. ANSI text uses the
-legacy 16-color cell palette. Emoji images retain RGB.
+layout or shape entire runs across terminal cells. ANSI true-color/256-color
+text now retains RGB in the Ghostty backend and software renderer; see
+[FULL-COLOR.md](FULL-COLOR.md). Emoji images retain RGB.
 GPU rendering, sixel/Kitty graphics, interactive hyperlinks and full Kitty
 keyboard/mouse integration remain separate work. The older idle black-screen
 problem is tracked independently and is not fixed by these changes.

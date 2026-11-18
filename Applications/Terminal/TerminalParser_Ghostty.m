@@ -23,37 +23,14 @@ static void titleChanged(GhosttyTerminal terminal, void *userdata)
 
 static void bell(GhosttyTerminal terminal, void *userdata) { NSBeep(); }
 
-// The retained back-art renderer has a 16-color cell format. Quantize extended
-// colors here rather than misinterpreting their indices as the default color.
-static unsigned char colorIndex(GhosttyStyleColor color, BOOL foregroundColor)
+// Preserve the effective Ghostty palette instead of quantizing to legacy slots.
+static uint32_t fullColor(GhosttyStyleColor color, const GhosttyColorRgb *palette,
+                          uint32_t defaultColor)
 {
-  if (color.tag == GHOSTTY_STYLE_COLOR_NONE) return 15;
-  if (color.tag == GHOSTTY_STYLE_COLOR_PALETTE && color.value.palette < 16)
-    return color.value.palette;
-  unsigned r, g, b;
-  if (color.tag == GHOSTTY_STYLE_COLOR_RGB) {
-    r = color.value.rgb.r; g = color.value.rgb.g; b = color.value.rgb.b;
-  } else {
-    unsigned index = color.value.palette;
-    if (index >= 232) r = g = b = 8 + 10 * (index - 232);
-    else {
-      static const unsigned levels[] = {0, 95, 135, 175, 215, 255};
-      index -= 16;
-      r = levels[index / 36]; g = levels[(index / 6) % 6]; b = levels[index % 6];
-    }
-  }
-  static const unsigned rgb[16][3] = {
-    {0,0,0},{170,0,0},{0,170,0},{170,85,0},{0,0,170},{170,0,170},{0,170,170},{170,170,170},
-    {85,85,85},{255,85,85},{85,255,85},{255,255,85},{85,85,255},{255,85,255},{85,255,255},{255,255,255}
-  };
-  unsigned best = 0, distance = UINT_MAX;
-  // Slot 15 denotes the user's default foreground/background in TerminalView.
-  for (unsigned i = 0; i < 15; i++) {
-    int dr = (int)r - rgb[i][0], dg = (int)g - rgb[i][1], db = (int)b - rgb[i][2];
-    unsigned d = dr*dr + dg*dg + db*db;
-    if (d < distance) { best = i; distance = d; }
-  }
-  return best;
+  if (color.tag == GHOSTTY_STYLE_COLOR_NONE) return defaultColor;
+  GhosttyColorRgb rgb = color.tag == GHOSTTY_STYLE_COLOR_RGB
+      ? color.value.rgb : palette[color.value.palette];
+  return TerminalRGB(rgb.r, rgb.g, rgb.b);
 }
 
 @implementation TerminalParser_Ghostty
@@ -120,15 +97,30 @@ static unsigned char colorIndex(GhosttyStyleColor color, BOOL foregroundColor)
   }
   GhosttyStyle style = GHOSTTY_INIT_SIZED(GhosttyStyle);
   ghostty_grid_ref_style(&ref, &style);
-  result.color = colorIndex(style.fg_color, YES) | (colorIndex(style.bg_color, NO) << 4);
+  result.foregroundColor = fullColor(style.fg_color, colorPalette, defaultForeground);
+  result.backgroundColor = fullColor(style.bg_color, colorPalette, defaultBackground);
   result.attr = (style.bold ? 2 : style.faint ? 0 : 1) |
       (style.underline ? 4 : 0) | (style.inverse ? 8 : 0) | (style.blink ? 16 : 0);
-  if (style.invisible) result.ch = ' ';
+  if (style.invisible) result.attr |= 0x20;
   return result;
+}
+
+- (void)refreshColors
+{
+  ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_COLOR_PALETTE, colorPalette);
+  GhosttyColorRgb fg, bg;
+  // No configured default yields GHOSTTY_NO_VALUE, not an RGB output.
+  defaultForeground = ghostty_terminal_get(terminal,
+      GHOSTTY_TERMINAL_DATA_COLOR_FOREGROUND, &fg) == GHOSTTY_SUCCESS
+      ? TerminalRGB(fg.r, fg.g, fg.b) : TERMINAL_COLOR_DEFAULT;
+  defaultBackground = ghostty_terminal_get(terminal,
+      GHOSTTY_TERMINAL_DATA_COLOR_BACKGROUND, &bg) == GHOSTTY_SUCCESS
+      ? TerminalRGB(bg.r, bg.g, bg.b) : TERMINAL_COLOR_DEFAULT;
 }
 
 - (void)refreshScreen
 {
+  [self refreshColors];
   for (int row = 0; row < height; row++) {
     for (int column = 0; column < width; column++) {
       screen_char_t cell = [self cellAtX:column row:row space:GHOSTTY_POINT_TAG_ACTIVE];
@@ -156,6 +148,7 @@ static unsigned char colorIndex(GhosttyStyleColor color, BOOL foregroundColor)
   GhosttyPoint point = {.tag = GHOSTTY_POINT_TAG_ACTIVE, .value.coordinate = {0, 0}};
   ghostty_terminal_grid_ref_track(terminal, point, &topRef);
   ghostty_terminal_vt_write(terminal, bytes, length);
+  [self refreshColors];
   ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &after);
   // Save rows that crossed into history, including output that scrolled more
   // than one screen in this PTY read. A tracked top row survives history pruning.
