@@ -20,6 +20,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <stdlib.h>
+#include <termios.h>
 #include <sys/time.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -33,7 +34,7 @@
 #include <libutil.h>
 #include <pcap.h>
 #else
-#include <termios.h>
+#include <termio.h>
 #include <pty.h>
 #endif
 
