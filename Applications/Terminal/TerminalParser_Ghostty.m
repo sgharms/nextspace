@@ -67,6 +67,8 @@ static unsigned char colorIndex(GhosttyStyleColor color, BOOL foregroundColor)
     [self release];
     return nil;
   }
+  // Modern terminal widths: keep ZWJ emoji, modifiers and flags in one cluster.
+  ghostty_terminal_mode_set(terminal, GHOSTTY_MODE_GRAPHEME_CLUSTER, true);
   ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_USERDATA, ts);
   ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_WRITE_PTY, writePty);
   ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_TITLE_CHANGED, titleChanged);
@@ -96,7 +98,26 @@ static unsigned char colorIndex(GhosttyStyleColor color, BOOL foregroundColor)
   ghostty_cell_get(cell, GHOSTTY_CELL_DATA_CODEPOINT, &codepoint);
   ghostty_cell_get(cell, GHOSTTY_CELL_DATA_WIDE, &wide);
   if (wide == GHOSTTY_CELL_WIDE_SPACER_TAIL) result.ch = MULTI_CELL_GLYPH;
-  else if (codepoint) result.ch = codepoint <= 0xffff ? codepoint : 0xfffd;
+  else if (codepoint) result.ch = codepoint;
+  GhosttyCellContentTag content;
+  ghostty_cell_get(cell, GHOSTTY_CELL_DATA_CONTENT_TAG, &content);
+  if (content == GHOSTTY_CELL_CONTENT_CODEPOINT_GRAPHEME &&
+      [(id)ts respondsToSelector:@selector(ts_internGrapheme:)]) {
+    uint32_t local[16]; size_t needed = 0;
+    GhosttyResult status = ghostty_grid_ref_graphemes(&ref, local, 16, &needed);
+    NSMutableData *storage = nil;
+    const uint32_t *scalars = local;
+    if (status == GHOSTTY_OUT_OF_SPACE) {
+      storage = [NSMutableData dataWithLength:needed * sizeof(uint32_t)];
+      status = ghostty_grid_ref_graphemes(&ref, [storage mutableBytes], needed, &needed);
+      scalars = [storage bytes];
+    }
+    if (status == GHOSTTY_SUCCESS && needed > 1) {
+      NSMutableString *text = [NSMutableString string];
+      for (size_t i = 0; i < needed; i++) [text appendString:TerminalStringForScalar(scalars[i])];
+      result.grapheme = [ts ts_internGrapheme:text];
+    }
+  }
   GhosttyStyle style = GHOSTTY_INIT_SIZED(GhosttyStyle);
   ghostty_grid_ref_style(&ref, &style);
   result.color = colorIndex(style.fg_color, YES) | (colorIndex(style.bg_color, NO) << 4);
@@ -112,7 +133,7 @@ static unsigned char colorIndex(GhosttyStyleColor color, BOOL foregroundColor)
     for (int column = 0; column < width; column++) {
       screen_char_t cell = [self cellAtX:column row:row space:GHOSTTY_POINT_TAG_ACTIVE];
       screen_char_t old = [ts ts_getCharAtX:column Y:row];
-      if (old.ch != cell.ch || old.color != cell.color || (old.attr & 0x3f) != cell.attr)
+      if (!TerminalCellAppearanceEqual(old, cell))
         [ts ts_putChar:cell count:1 atX:column Y:row];
     }
   }

@@ -12,11 +12,13 @@
 #define Terminal_h
 
 #import "Foundation/NSString.h"
+#include <stdint.h>
 
 @class NSEvent;
 
 typedef struct {
-  unichar ch;
+  uint32_t ch;
+  uint32_t grapheme; // opaque TerminalView text handle; zero means one scalar
   unsigned char color;
   unsigned char attr;
   /*
@@ -31,8 +33,24 @@ typedef struct {
   */
 } screen_char_t;
 
+static inline int TerminalCellAppearanceEqual(screen_char_t a, screen_char_t b)
+{
+  return a.ch == b.ch && a.grapheme == b.grapheme && a.color == b.color &&
+      (a.attr & 0x3f) == (b.attr & 0x3f);
+}
+
 /* Used as a marker. */
-#define MULTI_CELL_GLYPH 0xfffe
+#define MULTI_CELL_GLYPH UINT32_MAX
+
+static inline NSString *TerminalStringForScalar(uint32_t scalar)
+{
+  unichar units[2];
+  if (scalar > 0x10ffff || (scalar >= 0xd800 && scalar <= 0xdfff)) scalar = 0xfffd;
+  if (scalar <= 0xffff) { units[0] = scalar; return [NSString stringWithCharacters:units length:1]; }
+  scalar -= 0x10000;
+  units[0] = 0xd800 + (scalar >> 10); units[1] = 0xdc00 + (scalar & 0x3ff);
+  return [NSString stringWithCharacters:units length:2];
+}
 
 @protocol TerminalScreen
 
@@ -59,6 +77,7 @@ complete. (TODO check this) */
 - (int)relativeWidthOfCharacter:(unichar)ch;
 @optional
 - (void)ts_setCursorVisible:(BOOL)visible;
+- (uint32_t)ts_internGrapheme:(NSString *)text;
 
 @end
 

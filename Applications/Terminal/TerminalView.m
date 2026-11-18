@@ -44,9 +44,15 @@
 
 #import "TerminalWindow.h"
 #import "TerminalView.h"
+#import "TerminalGlyphRenderer.h"
 #ifdef USE_GHOSTTY_VT
 #import "TerminalParser_Ghostty.h"
 #endif
+
+@interface TerminalView (UnicodeText)
+- (NSString *)textForCell:(screen_char_t)cell;
+- (NSRange)cellRangeForTextRange:(NSRange)range;
+@end
 
 #pragma mark - Definitions
 
@@ -421,12 +427,9 @@ static void set_foreground(NSGraphicsContext *gc, unsigned char color, unsigned 
 - (void)drawRect:(NSRect)r
 {
   int ix, iy;
-  char buf[8];
   NSGraphicsContext *cur = GSCurrentContext();
   int x0, y0, x1, y1;
   NSFont *f, *current_font = nil;
-
-  int encoding;
 
   NSDebugLLog(@"draw", @"drawRect: (%g %g)+(%g %g) %i\n", r.origin.x, r.origin.y, r.size.width,
               r.size.height, draw_all);
@@ -475,6 +478,8 @@ static void set_foreground(NSGraphicsContext *gc, unsigned char color, unsigned 
   x1 = ceil((r.origin.x + r.size.width) / fx);
   if (x0 < 0)
     x0 = 0;
+  // Damage to the trailing half must redraw the leading wide glyph too.
+  if (x0 > 0) x0--;
   if (x1 >= screen_width)
     x1 = screen_width;
 
@@ -724,14 +729,29 @@ static void set_foreground(NSGraphicsContext *gc, unsigned char color, unsigned 
         if (ch->ch != 0 && ch->ch != 32 && ch->ch != MULTI_CELL_GLYPH) {
           total_draw++;
           if ((ch->attr & 3) == 2) {
-            encoding = boldFont_encoding;
             f = boldFont;
             if ((ch->color & 0x0f) == 15) {
               DPSsethsbcolor(cur, TEXT_BOLD_H, TEXT_BOLD_S, TEXT_BOLD_B);
             }
           } else {
-            encoding = font_encoding;
             f = font;
+          }
+          if (ch->grapheme || ch->ch > 0xffff ||
+              (ch->ch >= 0x80 && ![[f coveredCharacterSet] characterIsMember:ch->ch])) {
+            if (!glyphRenderer) glyphRenderer = [TerminalGlyphRenderer new];
+            CGFloat red, green, blue;
+            DPScurrentrgbcolor(cur, &red, &green, &blue);
+            NSUInteger columns = (ix + 1 < screen_width && ch[1].ch == MULTI_CELL_GLYPH) ? 2 : 1;
+            NSString *text = [self textForCell:*ch];
+            NSImage *image = [glyphRenderer imageForString:text font:f
+                cellSize:NSMakeSize(fx, fy) baseline:fy0 columns:columns
+                color:[NSColor colorWithCalibratedRed:red green:green blue:blue alpha:1]];
+            if (image) {
+              [image drawInRect:NSMakeRect(scr_x, scr_y, fx * columns, fy)
+                  fromRect:NSZeroRect operation:NSCompositeSourceOver fraction:1];
+              if (ch->attr & 0x4) DPSrectfill(cur, scr_x, scr_y, fx * columns, 1);
+              continue;
+            }
           }
           if (f != current_font) {
             /* ~190 cycles/change */
@@ -739,42 +759,8 @@ static void set_foreground(NSGraphicsContext *gc, unsigned char color, unsigned 
             current_font = f;
           }
 
-          /* we short-circuit utf8 for performance with back-art */
-          /* TODO: short-circuit latin1 too? */
-          if (encoding == NSUTF8StringEncoding) {
-            unichar uch = ch->ch;
-            if (uch >= 0x800) {
-              buf[2] = (uch & 0x3f) | 0x80;
-              uch >>= 6;
-              buf[1] = (uch & 0x3f) | 0x80;
-              uch >>= 6;
-              buf[0] = (uch & 0x0f) | 0xe0;
-              buf[3] = 0;
-            } else if (uch >= 0x80) {
-              buf[1] = (uch & 0x3f) | 0x80;
-              uch >>= 6;
-              buf[0] = (uch & 0x1f) | 0xc0;
-              buf[2] = 0;
-            } else {
-              buf[0] = uch;
-              buf[1] = 0;
-            }
-          } else {
-            unichar uch = ch->ch;
-            if (uch <= 0x80) {
-              buf[0] = uch;
-              buf[1] = 0;
-            } else {
-              unsigned char *pbuf = (unsigned char *)buf;
-              unsigned int dlen = sizeof(buf) - 1;
-              GSFromUnicode(&pbuf, &dlen, &uch, 1, encoding, NULL, GSUniTerminate);
-            }
-          }
-          /* ~580 cycles */
           DPSmoveto(cur, scr_x + fx0, scr_y + fy0);
-          /* baseline here for mc-case 0.65 */
-          /* ~3800 cycles */
-          DPSshow(cur, buf);
+          DPSshow(cur, [[self textForCell:*ch] UTF8String]);
 
           /* ~95 cycles to ARTGState -DPSshow:... */
           /* ~343 cycles to isEmpty */
@@ -862,6 +848,45 @@ static void set_foreground(NSGraphicsContext *gc, unsigned char color, unsigned 
   }
 }
 
+- (NSString *)textForCell:(screen_char_t)cell
+{
+  if (cell.ch == MULTI_CELL_GLYPH) return @"";
+  if (cell.grapheme) {
+    NSString *text = [graphemeTexts objectForKey:[NSNumber numberWithUnsignedInt:cell.grapheme]];
+    if (text) return text;
+  }
+  return TerminalStringForScalar(cell.ch ? cell.ch : ' ');
+}
+
+- (uint32_t)ts_internGrapheme:(NSString *)text
+{
+  if (!graphemeTexts) {
+    graphemeTexts = [NSMutableDictionary new];
+    graphemeHandles = [NSMutableDictionary new];
+  }
+  NSNumber *existing = [graphemeHandles objectForKey:text];
+  if (existing) return [existing unsignedIntValue];
+  NSUInteger limit = MAX(4096, (curr_sb_depth + screen_height) * screen_width * 2);
+  if ([graphemeTexts count] >= limit) {
+    NSMutableSet *live = [NSMutableSet set];
+    for (int i = -curr_sb_depth * screen_width; i < screen_height * screen_width; i++) {
+      screen_char_t cell = i < 0 ? scrollback[alloc_sb_depth * screen_width + i] : screen[i];
+      if (cell.grapheme) [live addObject:[NSNumber numberWithUnsignedInt:cell.grapheme]];
+    }
+    for (NSNumber *key in [[[graphemeTexts allKeys] copy] autorelease]) {
+      if (![live containsObject:key]) {
+        [graphemeHandles removeObjectForKey:[graphemeTexts objectForKey:key]];
+        [graphemeTexts removeObjectForKey:key];
+      }
+    }
+  }
+  if (nextGrapheme == UINT32_MAX) [NSException raise:NSInternalInconsistencyException format:@"Terminal grapheme handle exhausted"];
+  NSNumber *handle = [NSNumber numberWithUnsignedInt:++nextGrapheme];
+  [graphemeTexts setObject:[[text copy] autorelease] forKey:handle];
+  [graphemeHandles setObject:handle forKey:text];
+  return nextGrapheme;
+}
+
 - (screen_char_t)ts_getCharAtX:(int)x Y:(int)y
 {
   NSDebugLLog(@"ts", @"getCharAt: %i:%i", x, y);
@@ -887,6 +912,9 @@ static void set_foreground(NSGraphicsContext *gc, unsigned char color, unsigned 
     x = 0;
   }
   s = &SCREEN(x, y);
+  if (!usesGhosttyParser) {
+    ch.grapheme = 0;
+  }
   ch.attr |= 0x80;
   for (i = 0; i < c; i++) {
     *s++ = ch;
@@ -910,6 +938,9 @@ static void set_foreground(NSGraphicsContext *gc, unsigned char color, unsigned 
     ofs = 0;
   }
   s = &SCREEN(ofs, 0);
+  if (!usesGhosttyParser) {
+    ch.grapheme = 0;
+  }
   ch.attr |= 0x80;
   for (i = 0; i < c; i++) {
     *s++ = ch;
@@ -1318,81 +1349,25 @@ static void set_foreground(NSGraphicsContext *gc, unsigned char color, unsigned 
 
 - (NSString *)_selectionAsString
 {
-  int ofs = alloc_sb_depth * screen_width;
-  NSMutableString *mstr;
-  NSString *tmp;
-  unichar buf[32];
-  unichar ch;
-  int len, ws_len;
-  int i, j;
-
-  if (selection.length == 0)
-    return nil;
-
-  mstr = [[NSMutableString alloc] init];
-  j = selection.location + selection.length;
-  len = 0;
-  for (i = selection.location; i < j; i++) {
-    ws_len = 0;
-    while (1) {
-      if (i < 0)
-        ch = scrollback[ofs + i].ch;
-      else
-        ch = screen[i].ch;
-
-      if (ch != ' ' && ch != 0 && ch != MULTI_CELL_GLYPH)
-        break;
-
-      ws_len++;
-      i++;
-
-      if (i % screen_width == 0) {
-        if (i > j) {
-          ws_len = 0; /* make sure we break out of the outer loop */
-          break;
-        }
-        if (len) {
-          tmp = [[NSString alloc] initWithCharacters:buf length:len];
-          [mstr appendString:tmp];
-          DESTROY(tmp);
-          len = 0;
-        }
-        [mstr appendString:@"\n"];
-        ws_len = 0;
-        continue;
-      }
+  if (!selection.length) return nil;
+  int first = MAX(selection.location, -curr_sb_depth * screen_width);
+  int end = MIN(selection.location + selection.length, screen_width * screen_height);
+  NSMutableString *result = [NSMutableString string];
+  NSMutableString *line = [NSMutableString string];
+  for (int i = first; i < end; i++) {
+    screen_char_t cell = i < 0 ? scrollback[alloc_sb_depth * screen_width + i] : screen[i];
+    if (cell.ch != MULTI_CELL_GLYPH) {
+      [line appendString:[self textForCell:cell]];
     }
-
-    i -= ws_len;
-
-    for (; i < j && ws_len; i++, ws_len--) {
-      buf[len++] = ' ';
-      if (len == 32) {
-        tmp = [[NSString alloc] initWithCharacters:buf length:32];
-        [mstr appendString:tmp];
-        DESTROY(tmp);
-        len = 0;
-      }
-    }
-    if (i >= j)
-      break;
-
-    buf[len++] = ch;
-    if (len == 32) {
-      tmp = [[NSString alloc] initWithCharacters:buf length:32];
-      [mstr appendString:tmp];
-      DESTROY(tmp);
-      len = 0;
+    if ((i + 1) % screen_width == 0 || i + 1 == end) {
+      NSUInteger length = [line length];
+      while (length && [line characterAtIndex:length - 1] == ' ') length--;
+      [result appendString:[line substringToIndex:length]];
+      if (i + 1 < end) [result appendString:@"\n"];
+      [line setString:@""];
     }
   }
-
-  if (len) {
-    tmp = [[NSString alloc] initWithCharacters:buf length:len];
-    [mstr appendString:tmp];
-    DESTROY(tmp);
-  }
-
-  return AUTORELEASE(mstr);
+  return result;
 }
 
 - (void)_setSelection:(struct selection_range)s
@@ -1405,6 +1380,16 @@ static void set_foreground(NSGraphicsContext *gc, unsigned char color, unsigned 
   }
   if (s.location + s.length > screen_width * screen_height) {
     s.length = screen_width * screen_height - s.location;
+  }
+
+  if (s.length > 0) {
+    int end = s.location + s.length;
+    screen_char_t first = s.location < 0 ? scrollback[alloc_sb_depth * screen_width + s.location] : screen[s.location];
+    if (first.ch == MULTI_CELL_GLYPH && s.location % screen_width != 0) { s.location--; s.length++; }
+    if (end < screen_width * screen_height && end % screen_width != 0) {
+      screen_char_t last = end < 0 ? scrollback[alloc_sb_depth * screen_width + end] : screen[end];
+      if (last.ch == MULTI_CELL_GLYPH) s.length++;
+    }
   }
 
   if (!s.length && !selection.length)
@@ -1620,7 +1605,7 @@ static void set_foreground(NSGraphicsContext *gc, unsigned char color, unsigned 
 
   if (g == 2) { /* select words */
     int ofs = alloc_sb_depth * screen_width;
-    unichar ch, ch2;
+    uint32_t ch, ch2;
     NSCharacterSet *cs;
     int i, j;
 
@@ -1639,11 +1624,11 @@ static void set_foreground(NSGraphicsContext *gc, unsigned char color, unsigned 
       [mcs formUnionWithCharacterSet:cs];
       cs = mcs;
     }
-    if (![cs characterIsMember:ch])
+    if (![cs longCharacterIsMember:ch])
       cs = [NSCharacterSet punctuationCharacterSet];
-    if (![cs characterIsMember:ch])
+    if (![cs longCharacterIsMember:ch])
       cs = [NSCharacterSet whitespaceCharacterSet];
-    if (![cs characterIsMember:ch]) {
+    if (![cs longCharacterIsMember:ch]) {
       s.location = pos;
       s.length = 1;
       return s;
@@ -1660,7 +1645,7 @@ static void set_foreground(NSGraphicsContext *gc, unsigned char color, unsigned 
       if (ch2 == 0)
         ch2 = ' ';
 
-      if (![cs characterIsMember:ch2])
+      if (![cs longCharacterIsMember:ch2])
         break;
     }
     s.location = i + 1;
@@ -1675,7 +1660,7 @@ static void set_foreground(NSGraphicsContext *gc, unsigned char color, unsigned 
       if (ch2 == 0)
         ch2 = ' ';
 
-      if (![cs characterIsMember:ch2])
+      if (![cs longCharacterIsMember:ch2])
         break;
     }
     s.length = i - s.location;
@@ -2445,6 +2430,10 @@ static int handled_mask = (NSDragOperationCopy | NSDragOperationPrivate | NSDrag
   [self closeProgram];
 
   DESTROY(terminalParser);
+  DESTROY(glyphRenderer);
+  DESTROY(graphemeTexts);
+  DESTROY(graphemeHandles);
+  DESTROY(textCellMap);
 
   [scroller setTarget:nil];
   DESTROY(scroller);
@@ -2671,53 +2660,55 @@ static int handled_mask = (NSDragOperationCopy | NSDragOperationPrivate | NSDrag
 // - (NSString *)stringForRange:(struct selection_range)range
 - (NSString *)stringRepresentation
 {
-  int ofs = alloc_sb_depth * screen_width;
-  NSMutableString *mstr = [[NSMutableString alloc] init];
-  NSString *tmp;
-  unichar buf[32];
-  unichar ch;
-  int start_index, end_index;
-  int len;
-
-  if (curr_sb_depth > 0) {
-    start_index = -(curr_sb_depth * screen_width);
-  } else {
-    start_index = 0;
+  NSMutableString *text = [NSMutableString string];
+  if (!textCellMap) textCellMap = [NSMutableData new];
+  [textCellMap setLength:0];
+  int start = -curr_sb_depth * screen_width;
+  for (int i = start; i < screen_width * screen_height; i++) {
+    screen_char_t cell = i < 0 ? scrollback[alloc_sb_depth * screen_width + i] : screen[i];
+    NSString *cluster = [self textForCell:cell];
+    NSInteger index = i - start;
+    for (NSUInteger unit = 0; unit < [cluster length]; unit++) [textCellMap appendBytes:&index length:sizeof(index)];
+    [text appendString:cluster];
   }
-  end_index = screen_width * screen_height;
-  // j = abs(curr_sb_depth * sx) + range.length;
-  // range.length = scrollbuffer size + visible area size in terms of chars
-  len = 0;
-  for (int i = start_index; i < end_index; i++) {
-    if (i < 0) {
-      ch = scrollback[ofs + i].ch;
-    } else {
-      ch = screen[i].ch;
-    }
-    if (i >= end_index) {
-      break;
-    }
-
-    buf[len++] = ch;
-
-    if (len == 32) {
-      tmp = [[NSString alloc] initWithCharacters:buf length:32];
-      [mstr appendString:tmp];
-      DESTROY(tmp);
-      len = 0;
-    }
-  }
-
-  if (len) {
-    tmp = [[NSString alloc] initWithCharacters:buf length:len];
-    [mstr appendString:tmp];
-    DESTROY(tmp);
-  }
-
-  NSLog(@"TerminalView stringRepresentation length: %lu", [mstr length]);
-
-  return mstr;
+  NSInteger sentinel = (curr_sb_depth + screen_height) * screen_width;
+  [textCellMap appendBytes:&sentinel length:sizeof(sentinel)];
+  return text;
 }
+
+- (NSRange)selectedTextRange
+{
+  [self stringRepresentation];
+  const NSInteger *map = [textCellMap bytes];
+  NSUInteger count = [textCellMap length] / sizeof(*map) - 1;
+  NSInteger first = selection.location + curr_sb_depth * screen_width;
+  NSInteger end = first + selection.length;
+  NSUInteger startUnit = 0, endUnit;
+  while (startUnit < count && map[startUnit] < first) startUnit++;
+  endUnit = startUnit;
+  while (endUnit < count && map[endUnit] < end) endUnit++;
+  return NSMakeRange(startUnit, endUnit - startUnit);
+}
+
+- (NSRange)cellRangeForTextRange:(NSRange)range
+{
+  [self stringRepresentation];
+  const NSInteger *map = [textCellMap bytes];
+  NSUInteger count = [textCellMap length] / sizeof(*map) - 1;
+  if (range.location > count) return NSMakeRange(0,0);
+  NSUInteger end = range.length > count - range.location ? count : NSMaxRange(range);
+  NSInteger first = map[range.location];
+  NSInteger last = end > range.location ? map[end - 1] + 1 : first;
+  int relative = last - curr_sb_depth * screen_width;
+  if (relative < screen_width * screen_height && relative >= -curr_sb_depth * screen_width && relative % screen_width != 0) {
+    screen_char_t cell = relative < 0 ? scrollback[alloc_sb_depth * screen_width + relative] : screen[relative];
+    if (cell.ch == MULTI_CELL_GLYPH) last++;
+  }
+  return NSMakeRange(first,last-first);
+}
+
+- (void)setSelectedTextRange:(NSRange)range { [self setSelectedRange:[self cellRangeForTextRange:range]]; }
+- (void)scrollTextRangeToVisible:(NSRange)range { [self scrollRangeToVisible:[self cellRangeForTextRange:range]]; }
 
 - (NSRange)selectedRange
 {

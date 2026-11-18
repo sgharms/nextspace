@@ -38,7 +38,7 @@
 - (void)ts_scrollUpTop:(int)t bottom:(int)b rows:(int)n save:(BOOL)save {
   assert(t==0 && b==rows && n==1);
   if (save) {
-    for (int i=0; i<cols; i++) [history appendFormat:@"%C", cells[i].ch];
+    for (int i=0; i<cols; i++) [history appendString:TerminalStringForScalar(cells[i].ch)];
     [history appendString:@"\n"];
   }
   memmove(cells, cells+cols, (rows-1)*cols*sizeof(*cells));
