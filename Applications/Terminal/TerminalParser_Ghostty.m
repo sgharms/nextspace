@@ -157,6 +157,9 @@ static unsigned char colorIndex(GhosttyStyleColor color, BOOL foregroundColor)
 
 - (void)setCharset:(NSString *)charsetName
 {
+  // The legacy setter does not close handles when replacing one non-Latin-1 codec with another.
+  if (iconv_state) { iconv_close(iconv_state); iconv_state = NULL; }
+  if (iconv_input_state) { iconv_close(iconv_input_state); iconv_input_state = NULL; }
   [super setCharset:charsetName];
   if (outputToUTF8 && outputToUTF8 != (iconv_t)-1) iconv_close(outputToUTF8);
   outputToUTF8 = NULL;
@@ -204,6 +207,28 @@ static unsigned char colorIndex(GhosttyStyleColor color, BOOL foregroundColor)
   if (ghostty_terminal_resize(terminal, w, h, 0, 0) != GHOSTTY_SUCCESS) return;
   width = w; height = h;
   [self refreshScreen];
+}
+
+- (void)sendString:(NSString *)text
+{
+  text = [text stringByReplacingOccurrencesOfString:@"\n" withString:@"\r"];
+  if (!iconv_input_state) {
+    NSData *bytes = [text dataUsingEncoding:NSISOLatin1StringEncoding allowLossyConversion:NO];
+    if (!bytes) { NSBeep(); return; }
+    [ts ts_sendCString:[bytes bytes] length:(int)[bytes length]];
+    return;
+  }
+  // iconv's UCS-4 input is big-endian, as in the legacy htonl path, but
+  // NSString conversion combines surrogate pairs instead of sending halves.
+  NSData *data = [text dataUsingEncoding:NSUTF32BigEndianStringEncoding];
+  char *input = (char *)[data bytes]; size_t remaining = [data length];
+  while (remaining) {
+    char buffer[4096], *output = buffer; size_t available = sizeof(buffer);
+    size_t status = iconv(iconv_input_state, &input, &remaining, &output, &available);
+    int error = errno;
+    [ts ts_sendCString:buffer length:(int)(sizeof(buffer) - available)];
+    if (status == (size_t)-1 && error != E2BIG) { NSBeep(); break; }
+  }
 }
 
 - (void)handleKeyEvent:(NSEvent *)event
