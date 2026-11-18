@@ -43,6 +43,9 @@
 
 #import "TerminalWindow.h"
 #import "TerminalView.h"
+#ifdef USE_GHOSTTY_VT
+#import "TerminalParser_Ghostty.h"
+#endif
 
 #pragma mark - Definitions
 
@@ -2031,7 +2034,12 @@ static void set_foreground(NSGraphicsContext *gc, unsigned char color, unsigned 
       fprintf(stderr, "Unable do set directory: %s\n", cdirectory);
     }
 
-    putenv("TERM=linux");
+#ifdef USE_GHOSTTY_VT
+    if (usesGhosttyParser)
+      putenv("TERM=xterm");
+    else
+#endif
+      putenv("TERM=linux");
     putenv("TERM_PROGRAM=GNUstep_Terminal");
 
     // fprintf(stderr, "Child process terminal: %s\n", ttyname(0));
@@ -2374,9 +2382,21 @@ static int handled_mask = (NSDragOperationCopy | NSDragOperationPrivate | NSDrag
   [self resizeScrollbackBuffer:YES];
 
   terminalCursorVisible = YES;
-  terminalParser = [[TerminalParser_Linux alloc] initWithTerminalScreen:self
+  Class parserClass = [TerminalParser_Linux class];
+#ifdef USE_GHOSTTY_VT
+  if (![[[NSUserDefaults standardUserDefaults] stringForKey:@"TerminalParserBackend"]
+          isEqualToString:@"linux"])
+    parserClass = [TerminalParser_Ghostty class];
+#endif
+  terminalParser = [[parserClass alloc] initWithTerminalScreen:self
                                                                   width:screen_width
                                                                  height:screen_height];
+  if (!terminalParser)
+    terminalParser = [[TerminalParser_Linux alloc] initWithTerminalScreen:self
+        width:screen_width height:screen_height];
+#ifdef USE_GHOSTTY_VT
+  usesGhosttyParser = [terminalParser isKindOfClass:[TerminalParser_Ghostty class]];
+#endif
   master_fd = -1;
 
   [self registerForDraggedTypes:@[ NSFilenamesPboardType, NSStringPboardType ]];
