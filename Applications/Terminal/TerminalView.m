@@ -1050,6 +1050,16 @@ static void set_foreground(NSGraphicsContext *gc, unsigned char color, unsigned 
     */
   }
   memmove(d, s, (bottom - top - rows) * screen_width * sizeof(screen_char_t));
+  if (usesGhosttyParser) {
+    // Ghostty restores a final grid after transferring history rows. The
+    // legacy pixel-copy scroll would move pixels that no longer correspond
+    // to these intermediate cells, leaving stale text after full-screen apps.
+    pending_scroll = 0;
+    draw_all = 2;
+    ADD_DIRTY(0, 0, screen_width, screen_height);
+    [self setNeedsDisplay:YES];
+    return;
+  }
   if (!curr_sb_position) {
     if (top == 0 && bottom == screen_height) {
       pending_scroll -= rows;
@@ -2249,8 +2259,8 @@ static int handled_mask = (NSDragOperationCopy | NSDragOperationPrivate | NSDrag
   // Check `lines` value for limits
   if (lines < alloc_sb_depth) {
     new_sb_depth = lines;
-  } else if ((lines * screen_width) >= SCROLLBACK_MAX) {
-    new_sb_depth = SCROLLBACK_MAX / screen_width;
+  } else if ((int64_t)lines * screen_width >= SCROLLBACK_MAX / sizeof(screen_char_t)) {
+    new_sb_depth = (SCROLLBACK_MAX / sizeof(screen_char_t)) / screen_width;
   } else {
     new_sb_depth = alloc_sb_depth + (screen_height * SCROLLBACK_CHANGE_STEP);
   }
@@ -2275,7 +2285,7 @@ static int handled_mask = (NSDragOperationCopy | NSDragOperationPrivate | NSDrag
     screen_char_t *used_sb_copy = malloc(used_sb_size);
 
     // Save scrollback contents
-    memcpy(used_sb_copy, &scrollback[used_sb_start], used_sb_size);
+    memcpy(used_sb_copy, (unsigned char *)scrollback + used_sb_start, used_sb_size);
 
     // fprintf(stderr, "==========================================> used_sb_copy: \n");
     // for (int i = 0; i < (curr_sb_depth * screen_width); i++) {
