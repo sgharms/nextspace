@@ -39,6 +39,15 @@ encoded characters across reads; normal typed text and paste use the existing
 Terminal input conversion. Ghostty-backed children advertise `TERM=xterm`;
 legacy children retain `TERM=linux`.
 
+Terminal now preserves Unicode scalars and complete grapheme clusters, uses
+Fontconfig/FreeType/HarfBuzz for missing glyphs, and renders Noto Color Emoji
+through back-art bitmap compositing. See `Applications/Terminal/UNICODE.md`
+for the three implementation milestones, fonts, tests and remaining limits.
+ANSI text colors still use the existing 16-color cell palette, while emoji
+bitmaps retain their source RGB colors. This does not add GPU rendering,
+images via terminal graphics protocols, clickable links, IME configuration,
+or complete Kitty keyboard/mouse integration.
+
 ## Tests
 
 With the NextSpace GNUstep environment and library paths configured:
