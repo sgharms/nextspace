@@ -14,6 +14,11 @@ SUBPROJECTS = \
 	OpenUp
 
 -include GNUmakefile.preamble
+
+ifneq (,$(findstring freebsd,$(GNUSTEP_TARGET_OS)))
+SUBPROJECTS += WiFi
+endif
+
 include $(GNUSTEP_MAKEFILES)/aggregate.make
 -include GNUmakefile.postamble
 
