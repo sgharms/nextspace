@@ -81,6 +81,11 @@ Preferences_main.m
 #
 # Makefiles
 #
+ifneq (,$(findstring freebsd,$(GNUSTEP_TARGET_OS)))
+SUBPROJECTS += Modules/Network
+$(APP_NAME)_RESOURCE_FILES += Modules/Network/Network.preferences
+endif
+
 -include GNUmakefile.preamble
 include $(GNUSTEP_MAKEFILES)/aggregate.make
 include $(GNUSTEP_MAKEFILES)/application.make
