@@ -2094,7 +2094,7 @@ static void set_foreground(NSGraphicsContext *gc, unsigned char color, unsigned 
   }
 
   if ([defaults loginShell]) {
-    arg0 = [@"-" stringByAppendingString:path];
+    arg0 = [@"-" stringByAppendingString:[path lastPathComponent]];
   } else {
     arg0 = path;
   }
