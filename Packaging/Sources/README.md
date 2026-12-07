@@ -21,6 +21,37 @@ Build scripts were tested on:
 - Fedora 35, 39
 - Rocky Linux 9, Alma Linux 9 and CentOS Stream 9
 
+## Install from source on FreeBSD 15
+
+On a fresh FreeBSD VM, install Git as root with `pkg install git`, then
+clone this repository and run the source installer from the checkout:
+
+```sh
+./Packaging/Sources/install-freebsd.sh
+```
+
+The installer downloads the build dependencies and sources and runs the
+eleven stages below in order. The system prefix is `/usr/local/NextSpace`.
+
+After installation, enable and start D-Bus as root:
+
+```sh
+sysrc dbus_enable=YES
+service dbus start
+```
+
+Once Xorg is configured for the VM, log in at the VM console as your
+regular desktop user and run these commands from the source checkout:
+
+```sh
+cd Packaging/Sources
+./setup_user_home.sh
+startx
+```
+
+If you already have a `~/.xinitrc`, use `extra/xinitrc` as a reference
+when adding NextSpace to it.
+
 ## Build and install each dependency
 
 Dependencies have to be built and installed in predetermined order like this:
