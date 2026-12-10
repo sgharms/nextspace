@@ -86,17 +86,19 @@ fi
 
 ### CoreFoundation
 cd ${BUILD_ROOT}/${CF_PKG_NAME}/.build || exit 1
-run_install
+run_install || exit 1
 
 CF_DIR=${DEST_DIR}${NEXTSPACE_PREFIX}/Frameworks/CoreFoundation.framework
 
 $MKDIR_CMD ${CF_DIR}/Versions/${libcorefoundation_version}
 cd $CF_DIR
-# Headers
-$MV_CMD Headers Versions/${libcorefoundation_version}
-$LN_CMD Versions/Current/Headers Headers
+# CMake installs through the existing Headers link on FreeBSD.
+if [ "$OS_ID" != freebsd ] || ! [ Headers -ef "Versions/${libcorefoundation_version}/Headers" ]; then
+    $MV_CMD Headers "Versions/${libcorefoundation_version}" || exit 1
+fi
+$LN_CMD -n Versions/Current/Headers Headers || exit 1
 cd Versions
-$LN_CMD ${libcorefoundation_version} Current
+$LN_CMD -n "${libcorefoundation_version}" Current || exit 1
 cd ..
 # Libraries
 $MV_CMD libCoreFoundation.so* Versions/${libcorefoundation_version}
