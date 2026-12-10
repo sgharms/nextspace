@@ -98,7 +98,7 @@ if [ "$OS_ID" != freebsd ] || ! [ Headers -ef "Versions/${libcorefoundation_vers
 fi
 $LN_CMD -n Versions/Current/Headers Headers || exit 1
 cd Versions
-$LN_CMD ${libcorefoundation_version} Current
+$LN_CMD -n "${libcorefoundation_version}" Current || exit 1
 cd ..
 # Libraries
 $MV_CMD libCoreFoundation.so* Versions/${libcorefoundation_version}
