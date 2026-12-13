@@ -1,0 +1,42 @@
+diff --git i/Base.subproj/CFPlatform.c w/Base.subproj/CFPlatform.c
+index 602a48e..9056dda 100644
+--- i/Base.subproj/CFPlatform.c
++++ w/Base.subproj/CFPlatform.c
+@@ -859,6 +859,10 @@ static void *__CFTSDGetSpecific() {
+ 
+ _Atomic(bool) __CFMainThreadHasExited = false;
+ 
++#if defined(__FreeBSD__)
++static _Thread_local bool __CFTSDWasFinalized;
++#endif
++
+ #if TARGET_OS_WIN32
+ __stdcall
+ #endif
+@@ -898,8 +902,14 @@ static void __CFTSDFinalize(void *arg) {
+     if (table->destructorCount == PTHREAD_DESTRUCTOR_ITERATIONS - 1) {    // On PTHREAD_DESTRUCTOR_ITERATIONS-1 call, destroy our data
+         free(table);
+         
++#if defined(__FreeBSD__)
++        // Keep later destructors from recreating the table without rearming its pthread key.
++        __CFTSDWasFinalized = true;
++        __CFTSDSetSpecific(NULL);
++#else
+         // Now if the destructor is called again we will take the shortcut at the beginning of this function.
+         __CFTSDSetSpecific(CF_TSD_BAD_PTR);
++#endif
+         return;
+     }
+ #else
+@@ -914,6 +924,11 @@ extern int pthread_key_init_np(int, void (*)(void *));
+ 
+ // Get or initialize a thread local storage. It is created on demand.
+ static __CFTSDTable *__CFTSDGetTable(const Boolean create) {
++#if defined(__FreeBSD__)
++    if (__CFTSDWasFinalized) {
++        return NULL;
++    }
++#endif
+     __CFTSDTable *table = (__CFTSDTable *)__CFTSDGetSpecific();
+     // Make sure we're not setting data again after destruction.
+     if (table == CF_TSD_BAD_PTR) {

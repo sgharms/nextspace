@@ -38,6 +38,12 @@ fi
 #----------------------------------------
 # CoreFoundation
 cd ${BUILD_ROOT}/${CF_PKG_NAME} || exit 1
+if [ "${OS_ID}" = "freebsd" ]; then
+    cf_patch="${PROJECT_DIR}/Libraries/libcorefoundation/freebsd/tsd-cleanup.patch"
+    if ! git apply --reverse --check "$cf_patch" >/dev/null 2>&1; then
+        git apply "$cf_patch" || exit 1
+    fi
+fi
 rm -rf .build 2>/dev/null
 mkdir -p .build
 cd .build
