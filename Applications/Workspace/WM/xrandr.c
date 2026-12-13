@@ -42,13 +42,14 @@
 void wInitXrandr(WScreen *scr)
 {
   WXrandrInfo *info = &scr->xrandr_info;
-  int major_version, minor_version;
 
   info->primary_head = 0;
   info->screens = NULL;
   info->count = 0;
 
 #ifdef USE_XRANDR
+  int major_version, minor_version;
+
   if (XRRQueryExtension(dpy, &info->event_base, &info->error_base) == True) {
     XRRQueryVersion(dpy, &major_version, &minor_version);
     WMLogInfo("[xrandr.c] Use XRandR %i.%i, event base:%i, error base:%i\n", major_version,
@@ -57,6 +58,8 @@ void wInitXrandr(WScreen *scr)
   } else {
     WMLogInfo("[xrandr.c] no XRandR extension available.\n");
   }
+#else
+  WMLogInfo("[xrandr.c] built without XRandR support.\n");
 #endif
 }
 
