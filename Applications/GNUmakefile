@@ -13,6 +13,10 @@ SUBPROJECTS = \
 	Review \
 	OpenUp
 
+ifneq (,$(findstring freebsd,$(GNUSTEP_TARGET_OS)))
+SUBPROJECTS += Controls
+endif
+
 -include GNUmakefile.preamble
 include $(GNUSTEP_MAKEFILES)/aggregate.make
 -include GNUmakefile.postamble
