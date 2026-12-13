@@ -29,7 +29,10 @@ copy_clean_build_tree "${SOURCES_DIR}/back" "${BUILD_DIR}"
 cd ${BUILD_DIR}
 
 # ART
-$MAKE_CMD clean || exit 1
+# A fresh tree has no configuration to clean.
+if [ -f config.status ]; then
+	$MAKE_CMD clean || exit 1
+fi
 ./configure \
 	--enable-server=x11 \
 	--enable-graphics=art \

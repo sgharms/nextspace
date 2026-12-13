@@ -34,7 +34,7 @@ fi
 cd ${BUILD_ROOT}/${GIT_PKG_NAME}
 # A fresh release archive has no generated Makefile until configure runs.
 if [ -f config.status ]; then
-	$MAKE_CMD clean
+	$MAKE_CMD clean || exit 1
 fi
 #export RUNTIME_VERSION="gnustep-1.8"
 export PKG_CONFIG_PATH="${NEXTSPACE_PREFIX}/lib/pkgconfig"
