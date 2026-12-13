@@ -29,9 +29,16 @@ ifndef CMAKE
 	CMAKE=cmake
 endif
 
+# Preserve the clang default when GNU make supplies its built-in CC.
+ifeq ($(origin CC),default)
+WM_C_COMPILER = clang
+else
+WM_C_COMPILER = $(or $(strip $(CC)),clang)
+endif
+
 before-all::
 	@ echo "Preparing WM..."
-	@ cd $(WM_DIR)/cmake; ${CMAKE} . -DCMAKE_C_COMPILER=clang
+	@ cd "$(WM_DIR)/cmake" && $(CMAKE) . "-DCMAKE_C_COMPILER=$(WM_C_COMPILER)"
 
 after-all::
 	@ echo " Copying Viewers bundles into the app wrapper ..."
