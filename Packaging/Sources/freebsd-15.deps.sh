@@ -64,6 +64,7 @@ APPLICATIONS_DEPS="
   libXcomposite
   libXdamage
   xorg-server
+  xrdb
   xf86-input-keyboard
   xf86-input-evdev
 "
