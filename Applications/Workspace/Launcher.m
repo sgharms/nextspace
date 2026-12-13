@@ -370,9 +370,17 @@
 
 - (void)commandFieldKeyUp:(NSEvent *)theEvent
 {
-  unichar c = [[theEvent characters] characterAtIndex:0];
+  NSString *characters = [theEvent characters];
+  if ([characters length] == 0) {
+    return;
+  }
 
-  switch (c) {
+  switch ([characters characterAtIndex:0]) {
+    case NSCarriageReturnCharacter:
+    case NSEnterCharacter:
+      [self updateButtonsState];
+      [runButton performClick:self];
+      break;
     case NSDownArrowFunctionKey:
       // NSDebugLLog(@"Launcher", @"WMCommandField key: Down");
       completionIndex++;
@@ -420,7 +428,6 @@
       [self reloadCompletionList];
       break;
   }
-  // NSDebugLLog(@"Launcher", @"WMCommandField key: %i", c);
 }
 // --- Command and History browser delegate
 - (void)browser:(NSBrowser *)sender
