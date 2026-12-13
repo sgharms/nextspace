@@ -1067,6 +1067,12 @@ int wScreenBringInside(WScreen *scr, int *x, int *y, int width, int height)
   head = wGetRectPlacementInfo(scr, rect, &flags);
   rect = wGetRectForHead(scr, head);
 
+  if (flags & XFLAG_DEAD) {
+    *x = rect.pos.x;
+    *y = rect.pos.y;
+    return 1;
+  }
+
   sx1 = rect.pos.x;
   sy1 = rect.pos.y;
   sx2 = sx1 + rect.size.width;
