@@ -30,7 +30,7 @@ if [ ! -d ${BUILD_ROOT}/${GIT_PKG_NAME} ]; then
 	# 	"https://github.com/gnustep/libs-base/archive/base-${gnustep_base_version}.tar.gz" \
 	# 	"${BUILD_ROOT}/${GIT_PKG_NAME}.tar.gz" \
 	# 	"${BUILD_ROOT}/${GIT_PKG_NAME}"
-		git_remote_archive https://github.com/gnustep/libs-base ${BUILD_ROOT}/${GIT_PKG_NAME} ${GIT_PKG_NAME}
+		git_remote_archive https://github.com/gnustep/libs-base "${BUILD_ROOT}/${GIT_PKG_NAME}" "base-${gnustep_base_version}" || exit 1
 fi
 
 #----------------------------------------
