@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How the NextSpace Desktop Starts</title>
+<link rel="stylesheet" href="guide.css">
+<script src="steps.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="topbar">
+<details><summary>On this page</summary>
+<nav aria-label="On this page"><ul><li><a href="#components">Installed components</a></li><li><a href="#launch">Session launch</a></li><li><a href="#daemons">Companion daemons</a></li><li><a href="#wm">Window Maker startup</a></li><li><a href="#ready">Workspace readiness</a></li><li><a href="#defaults">Hidden defaults</a></li><li><a href="#threads">Threading</a></li><li><a href="#handbook">Developer handbook</a></li><li><a href="#widget">HelloDock tutorial</a></li><li><a href="#verification">Verification</a></li></ul></nav>
+</details>
+</div>
+<div class="layout">
+<nav class="sidebar" aria-label="On this page"><strong>On this page</strong><ul><li><a href="#components">Installed components</a></li><li><a href="#launch">Session launch</a></li><li><a href="#daemons">Companion daemons</a></li><li><a href="#wm">Window Maker startup</a></li><li><a href="#ready">Workspace readiness</a></li><li><a href="#defaults">Hidden defaults</a></li><li><a href="#threads">Threading</a></li><li><a href="#handbook">Developer handbook</a></li><li><a href="#widget">HelloDock tutorial</a></li><li><a href="#verification">Verification</a></li></ul></nav>
+<main id="main" tabindex="-1">
+<header>
+<h1>How the NextSpace Desktop Starts</h1>
+<p>Follow a FreeBSD session from the X server to the first usable Workspace menu and Dock. Then build a small GNUstep application and follow its click back through the same desktop.</p>
+<p>Source baseline <code>sgharms-qol-fixes</code> at <code>c5f22d5be7f3f054016ebd73a663662002c19905</code>. Source links are relative to this checkout. Compare against the recorded commit if you are reading a newer tree.</p>
+</header>
+
+<section aria-labelledby="components">
+<h2 id="components">What the installer gives the desktop</h2>
+<figure>
+<figcaption>From installed parts to a running desktop</figcaption>
+<ol class="flow" role="list">
+<li><strong>Launcher.</strong> A shell session script or Login.app supplies the user, environment, and X display.</li>
+<li><strong>Xorg.</strong> One server owns the display and accepts separate client connections from Workspace, its embedded WM, and applications.</li>
+<li><strong>Workspace.app.</strong> The bundle contains the Objective-C application, Window Maker C code linked into its executable, and resource files for UI and defaults.</li>
+<li><strong>Libraries.</strong> GNUstep runs AppKit and Foundation. CoreFoundation supplies property lists and the WM event loop. libdispatch schedules work and backs FreeBSD descriptor delivery.</li>
+</ol>
+</figure>
+<p>FreeBSD builds the Objective-C runtime, GNUstep Make, GNUstep Base/GUI/backend, NextSpace frameworks, and supporting libraries before the applications. GNUstep Make builds the bundle. At runtime Base provides objects such as <code>NSTask</code> and the X11 backend turns AppKit windows into X clients. Window Maker frames and manages those windows, handles root shortcuts, and owns Dock placement. It runs in the Workspace process. Xorg, Login.app, and independently launched apps have their own processes.</p>
+<p>The FreeBSD prefix is normally <code>/usr/local/NextSpace</code>. The core stage installs a prefix-adjusted profile, GNUstep services, and skeleton preferences. Workspace's own build bundles models, localized resources, viewers and preferences alongside the executable. X resources configure X clients through the server, while property lists configure users, applications, and Window Maker through separate readers. <a href="../../../Packaging/Sources/README.md">Build stages</a> · <a href="../../../Packaging/Sources/3_build_core.sh">Core stage</a> · <a href="../../../Applications/Workspace/GNUmakefile">Workspace build</a></p>
+</section>
+
+<section aria-labelledby="launch">
+<h2 id="launch">Two ways to reach Workspace</h2>
+<table>
+<caption>Launch sequence by owner</caption>
+<thead><tr><th scope="col">Stage</th><th scope="col">FreeBSD startx</th><th scope="col">Graphical Login.app</th></tr></thead>
+<tbody>
+<tr id="launch-select"><th scope="row">Select the session</th><td>A logged-in user runs <code>startx</code>. With no explicit client, it checks the user init script (normally <code>~/.xinitrc</code>, overridden by an existing <code>$XINITRC</code>) then the system init script. <code>setup_user_home.sh</code> copies the NextSpace template when the user file is absent.</td><td>Login is already running or launched separately by system policy. The greeter authenticates through PAM, checks the account, establishes credentials and opens a PAM session. <code>readSessionScript</code> reads <code>~/Library/Preferences/.NextSpace/Login</code>, seeds it from <code>Login.user</code> when missing, and collects the login hook, session commands, and logout hook. <code>DefaultSessionScript</code> is selected if the list is empty at the fallback check. Even an empty-string hook can make the list nonempty.</td></tr>
+<tr id="launch-x"><th scope="row">Open the display</th><td><code>startx</code> chooses a display unless the caller supplied one. It supplies a server authority file when generating authorization, sets or uses client <code>XAUTHORITY</code>, and invokes <code>xinit</code>. <code>xinit</code> starts the server, waits for readiness, and starts the client with <code>DISPLAY</code> set.</td><td><code>startWindowServer</code> defaults the greeter to <code>:0.0</code>. If its probe fails, it launches the configured Xorg command and keeps probing while its child lives. It merges X resources after starting its own server. The session child sets <code>DISPLAY=:0</code>. This baseline has no <code>startx</code>-style cookie creation or user authority handoff in these Login routines. Verify the actual server authority and whether the target account can connect.</td></tr>
+<tr id="launch-environment"><th scope="row">Prepare the environment</th><td>The template sources <code>/etc/profile.d/nextspace.sh</code>, starts GNUstep services, sets <code>NEXTSPACE_USER_ROOT</code>, and runs Workspace in the foreground with output appended to the session log. Its committed interpreter is <code>/bin/bash</code>. Check the installed launcher and executable shell on FreeBSD.</td><td><code>UserSession</code> launches commands as the authenticated user, switches supplementary groups/GID/UID, sets home, shell, display, GNUstep paths and log environment, and validates a private FreeBSD <code>XDG_RUNTIME_DIR</code> under <code>/tmp/GNUstepSecure&lt;uid&gt;</code>. This path does not source the shell profile to construct that environment. Preserve PAM environment and check command paths explicitly.</td></tr>
+<tr id="launch-join"><th scope="row">Run Workspace</th><td colspan="2">Both paths run <code>Workspace.app/Workspace</code>, starting in <a href="../../../Applications/Workspace/Workspace_main.m"><code>Workspace_main.m</code></a>. The committed Login plists contain <code>/usr/NextSpace</code> commands and the default Xorg command contains Linux-oriented path and seat arguments. A FreeBSD graphical installation needs matching site configuration for the real executable paths, Xorg arguments, PAM and X authorization.</td></tr>
+<tr id="launch-logout"><th scope="row">Own logout</th><td>Workspace returns to the init script. It stops GNUstep services and exits. The foreground client ending tells <code>xinit</code> to take down its X server. <code>startx</code> cleans up its temporary server authorization.</td><td>The session queue waits for each command and reports aggregate status to the greeter. A command abort can cut the list short. The greeter closes the PAM session on ordinary logout and presents its panel again. The greeter's own shutdown terminates its Xorg child if it started one. Special exit codes can request shutdown or reboot.</td></tr>
+</tbody>
+</table>
+<figure>
+<figcaption>Process handoff</figcaption>
+<ol class="flow" role="list">
+<li><strong>Console path.</strong> User shell → startx → xinit → Xorg and user init script.</li>
+<li><strong>Greeter path.</strong> Login.app → configured Xorg if needed → PAM → user session command list.</li>
+<li><strong>Common process.</strong> Launcher waits for the Workspace executable → Workspace returns → launcher finishes its own logout path.</li>
+</ol>
+</figure>
+<p><a href="../../../Packaging/Sources/setup_user_home.sh">User setup</a> · <a href="../../../Packaging/Sources/extra/xinitrc">Shell client</a> · <a href="../../../Applications/Login/Login_main.m">Greeter entry</a> · <a href="../../../Applications/Login/Controller.m">PAM and logout</a> · <a href="../../../Applications/Login/UserSession.m">Session commands</a> · <a href="../../../Applications/Login/Resources/Login.user">User template</a> · <a href="../../../Applications/Login/Resources/Login">System template</a></p>
+
+<h3 id="launch-vars">FreeBSD startx environment</h3>
+<table>
+<thead><tr><th scope="col">Variable</th><th scope="col">Source and status</th><th scope="col">Consumer</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>HOME</code>, <code>USER</code>, <code>UID</code></th><td>Login supplies home. Profile derives user and UID if needed. Match the actual account.</td><td>startx selects home files. Profile constructs the log directory and the service script selects user/root behavior.</td></tr>
+<tr><th scope="row"><code>XINITRC</code>, <code>XSERVERRC</code></th><td>Optional overrides. Check the installed startx script for exact selection.</td><td>startx picks client and server scripts when explicit commands are absent.</td></tr>
+<tr><th scope="row"><code>DISPLAY</code></th><td>Required for X clients. xinit sets it for the client to the display it started.</td><td>Workspace probes and WM/AppKit open X connections.</td></tr>
+<tr><th scope="row"><code>XAUTHORITY</code></th><td>Client override for the authority database. Installed startx defaults it to <code>$HOME/.Xauthority</code> on its xauth path.</td><td>Xlib loads the authorization for the chosen display. The server has its own authority file.</td></tr>
+<tr><th scope="row"><code>NS_SYSTEM</code>, <code>PATH</code></th><td>Installed profile sets the FreeBSD prefix and prepends its command paths.</td><td>Init script locates service script and Workspace. Service script finds the GNUstep helpers.</td></tr>
+<tr><th scope="row"><code>LOGFILE</code></th><td>Profile defaults to <code>/tmp/GNUstepSecure&lt;uid&gt;/console.log</code> and creates a private parent if absent. The template expects a usable value.</td><td>Shell opens the log before it can run the redirected command. An unwritable log directory can prevent execution.</td></tr>
+<tr><th scope="row"><code>NEXTSPACE_USER_ROOT</code></th><td>Init script exports <code>$HOME/Library</code>.</td><td>Session children inherit it. WM's hidden defaults reader derives home separately.</td></tr>
+<tr><th scope="row"><code>GNUSTEP_PATHLIST</code>, <code>LD_LIBRARY_PATH</code></th><td>Profile establishes domain paths and appends library search paths. The install also configures linker search paths.</td><td>GNUstep looks up installed products and the dynamic loader resolves libraries.</td></tr>
+<tr><th scope="row"><code>LANG</code>, <code>LC_CTYPE</code></th><td>Inherited locale. Profile sets <code>LC_CTYPE</code> from <code>LANG</code>.</td><td>Locale and string conversion.</td></tr>
+<tr><th scope="row"><code>GNUSTEP_MAKEFILES</code></th><td>Profile exports <code>/Developer/Makefiles</code> when present. Build-time setting.</td><td>Developer builds include the GNUstep Make rules.</td></tr>
+<tr><th scope="row"><code>XDG_RUNTIME_DIR</code>, <code>DBUS_SESSION_BUS_ADDRESS</code></th><td>Inherited if provided by session policy. The committed init script does not establish these.</td><td>Optional desktop clients and session-bus features. The system D-Bus is a separate service.</td></tr>
+</tbody>
+</table>
+<p><a href="../../../OS/Linux/etc/profile.d/nextspace.sh">Profile template</a> · <a href="../../../Packaging/Sources/3_build_core.sh">FreeBSD profile substitution</a></p>
+
+<h3 id="daemons">Companion daemons and when they run</h3>
+<table>
+<thead><tr><th scope="col">Component</th><th scope="col">Purpose and launch owner</th><th scope="col">Readiness and lifetime</th></tr></thead>
+<tbody>
+<tr><th scope="row">Xorg</th><td>Required by Workspace. Launched by xinit or checked and optionally started by Login.</td><td>An authenticated X connection must succeed. Use <code>xdpyinfo</code> in the intended session. Lifetime follows the server owner above.</td></tr>
+<tr><th scope="row"><code>dbus</code> system bus</th><td>SystemKit uses it to reach system services. The FreeBSD rc service belongs to the host or jail and should already be running for integrations that use it.</td><td>Check <code>service dbus status</code> and the system bus socket. To test an actual request, run <code>dbus-send --system --print-reply --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.ListNames</code>. Lives across desktop logins.</td></tr>
+<tr><th scope="row"><code>gdomap</code></th><td>GNUstep Distributed Objects name service. The root branch of <code>gnustep-services start</code> starts it outside FreeBSD jails. A site can run it as an rc service for user sessions that need it. The normal user branch does not start it.</td><td>Check the intended host/jail process, configured interfaces and service port 538. Test named-object lookup to verify functionality. The script skips its root launch inside FreeBSD jails to avoid port conflicts. Keep ownership of a site-managed daemon with rc. The root stop branch uses a broad name-based kill.</td></tr>
+<tr><th scope="row"><code>gdnc</code></th><td>GNUstep Distributed Notification Center. The script starts a user daemon and requests a public instance too in its root branch.</td><td>Script <code>status</code> reports process presence. Startup backgrounds the commands without a readiness barrier. They serve the session and script <code>stop</code> targets the account's processes.</td></tr>
+<tr><th scope="row"><code>gpbs</code></th><td>GNUstep pasteboard. The ordinary user service script starts it. Login also attempts its own greeter <code>/Library/bin/gpbs --daemon</code> before displaying AppKit.</td><td>Check script <code>status</code> and copying between two apps in that session. User service stop targets the user daemon. Login signals its recorded greeter child when Login itself exits.</td></tr>
+<tr><th scope="row">Policy and media services</th><td>D-Bus service names and PolicyKit can matter for disks or power where the installation provides the corresponding backends. Workspace initializes media support and checks removable media during its delegate callback.</td><td>Verify the specific backend and bus name before attributing a startup failure to it. Lifecycle belongs to system service management or D-Bus activation.</td></tr>
+<tr><th scope="row">Composer and Dock clients</th><td>Workspace optionally launches an in-process composer concurrently. Auto-launched Dock applications and saved applications start later in <code>applicationDidFinishLaunching:</code>.</td><td>Read composer success/failure logs independently. Verify each later app's window or process after the Workspace-ready marker. Workspace and the session supervise their own parts of logout.</td></tr>
+</tbody>
+</table>
+<p><a href="../../../OS/Linux/usr/NextSpace/bin/gnustep-services">GNUstep service launcher</a> · <a href="../../../Frameworks/SystemKit/OSEBusConnection.m">System bus connection</a> · <a href="../../../Applications/Workspace/Controller.m">Media and application startup</a></p>
+<p><strong>Linux verification pending.</strong> Confirm distribution-specific prefix and build packages, display-manager selection, PAM/systemd/logind setup and X authorization, Plymouth, and media/power providers. The bundled <a href="../../../Applications/Login/Resources/loginwindow.service">systemd unit</a> and Linux post-install branch in <a href="../../../Packaging/Sources/9_build_Applications.sh">the application build stage</a> are starting points. FreeBSD application packaging skips that systemd branch.</p>
+</section>
+
+<section aria-labelledby="wm">
+<h2 id="wm">Inside Workspace, from probes to X events</h2>
+<p><strong>Main/UI</strong> means the original process thread and AppKit loop. <strong>WM warm-up</strong> and <strong>WM loop</strong> are separate blocks on the concurrent <code>ns.workspace.wm</code> queue. <strong>Worker</strong> means background work with no AppKit window ownership. The queue used for a synchronous submission is distinct from the OS thread executing the block.</p>
+<figure data-steps>
+<figcaption>Window Maker startup inside one process</figcaption>
+<ol class="flow" role="list">
+<li><a href="#wm-probe">Main/UI checks X and prepares startup.</a></li>
+<li><a href="#wm-screen">Synchronous WM setup opens <code>dpy</code> and restores the screen.</a></li>
+<li><a href="#wm-warmup">WM warm-up starts handling events.</a></li>
+<li><a href="#wm-watch">WM loop registers descriptors and publishes its run loop.</a></li>
+<li><a href="#wm-ui">Main/UI runs AppKit. WM loop handles X and child events.</a></li>
+</ol>
+<div class="controls" hidden>
+<button type="button" data-previous>Previous</button>
+<button type="button" data-next>Next</button>
+<button type="button" data-play>Play</button>
+<label>Startup step <input type="range" min="1" value="1"></label>
+</div>
+</figure>
+
+<h3 id="wm-probe">1. Main/UI checks prerequisites</h3>
+<p><code>main</code> calls <code>XInitThreads</code> before any Xlib call. It opens and closes a readiness connection, waits 100 ms, then uses another temporary connection to try <code>SubstructureRedirectMask</code> on the default root window. <code>XSync</code> makes the server deliver the selection error before the program decides another WM is present. On success the probe clears its mask and closes the connection. This is a probe, so ownership still has to be acquired during actual screen setup.</p>
+<p><code>main</code> loads the Workspace preference domain, sets <code>workspace_q</code> to the high-priority global queue, and optionally restores saved display layout in a synchronous block. Sending <code>[NSTask class]</code> initializes the Foundation task implementation before the WM installs its signal handling, letting Workspace preserve Foundation's SIGCHLD handler. <a href="../../../Applications/Workspace/Workspace_main.m">Entry and X checks</a> · <a href="../../../Applications/Workspace/WM/startup.c">Signal setup</a></p>
+
+<h3 id="wm-screen">2. Synchronous WM setup builds the screen</h3>
+<p>Main/UI waits for the block submitted with <code>dispatch_sync</code>. <code>wInitialize</code> clears globals, sets flags, opens the long-lived WM connection <code>dpy</code>, and marks its descriptor close-on-exec. <code>wStartUp(True)</code> initializes X atoms and cursors, chains signal handling, and installs <code>DispatchEvent</code> as the WINGs event hook. It reads static preferences and the three WM domains, initializes the default screen with <code>wScreenInit</code>, restores Dock and screen state, manages pre-existing windows, selects a desktop, and restores menu and session state. <code>WSUpdateScreenInfo</code> then transfers initial screen information across the C/Objective-C boundary. At this point initial X requests have executed and existing windows have been scanned. Continuous WM event dispatch begins in the next step.</p>
+<p>The optional composer starts asynchronously and uses its own X client connection. Composer initialization can fail independently. <a href="../../../Applications/Workspace/WM/startup.c">Startup functions</a> · <a href="../../../Applications/Workspace/WM/screen.c">Screen and root ownership</a> · <a href="../../../Applications/Workspace/Workspace+WM.m">Workspace bridge</a> · <a href="../../../Applications/Workspace/WM/wmcomposer.c">Composer</a></p>
+
+<h3 id="wm-warmup">3. WM warm-up starts dispatching X events</h3>
+<p>Main/UI submits <code>WMRunLoop_V0</code> asynchronously and polls <code>wm_v0_started</code> every 10 ms. WM warm-up sets the flag immediately before its loop. It calls <code>WMNextEvent</code>, which can wait for X input, then <code>WMHandleEvent</code>. WINGs routes WM events through the hook to <code>DispatchEvent</code>. This is the first continuously running WM event path. The flag expresses startup intent and does not acknowledge an event drain. This baseline has a volatile flag, a shared run-loop pointer and no joined V0 exit. If V0 is already waiting for X, publishing the pointer alone does not wake that wait.</p>
+<p><a href="../../../Applications/Workspace/WM/event.c">Warm-up and dispatcher</a> · <a href="../../../Applications/Workspace/WM/core/wevent.c">WINGs event wait</a></p>
+
+<h3 id="wm-watch">4. WM loop switches to CoreFoundation descriptor delivery</h3>
+<p>After seeing the warm-up flag, Main/UI submits <code>WMRunLoop_V1</code> asynchronously. The WM loop gets the executing thread's <code>CFRunLoop</code>, creates a read callback for <code>ConnectionNumber(dpy)</code>, adds its source in <code>kCFRunLoopDefaultMode</code>, and then enables the callback. That order matters for an already-readable socket. It also attaches a source for child-exit wakeups if initialization succeeds. It publishes <code>wm_runloop</code> just before <code>CFRunLoopRun</code>, which lets WM warm-up leave at its next loop test.</p>
+<p>FreeBSD descriptor readiness arrives through libdispatch. CoreFoundation signals the source and wakes its owning run loop. <code>_runLoopHandleEvent</code> executes on WM loop, drains <code>XPending</code> with <code>XNextEvent</code> and <code>WMHandleEvent</code>, and re-enables the one-shot read callback. The child source calls <code>DispatchEvent(NULL)</code> to drain child state in ordinary WM context, then re-arms. The X fd wrapper borrows its fd from Xlib.</p>
+<p><a href="../../../Applications/Workspace/WM/event.c">Source order and callbacks</a> · <a href="../../../Applications/Workspace/WM/child_events.c">Child exits</a> · <a href="../../../Libraries/libcorefoundation/freebsd/README.md">FreeBSD CoreFoundation build</a></p>
+
+<h3 id="wm-ui">5. Main/UI starts AppKit</h3>
+<p>After submitting V1, <code>main</code> synchronously enters the Workspace block. There is no second wait for V1 to complete its registration before AppKit starts. The entry relies on dispatch's synchronous execution on the calling thread here. <code>WSApplicationMain</code> creates an autorelease pool, instantiates <code>WSApplication</code>, reads <code>NSMainNibFile</code> from the main bundle, loads the model with <code>NSApp</code> as owner, renews the pool and calls <code>[NSApp run]</code>. GNUstep's X backend owns a separate client connection and receives AppKit events on Main/UI. Both X connections talk to the same server, which delivers root window management events to the WM and ordinary app events to the relevant client.</p>
+<p>In <code>[NSApp run]</code>, brackets send a message to an object. A selector such as <code>@selector(showWMAlert:)</code> identifies a method with one argument, including its colon. The model wires objects and outlets, including the delegate. A <code>^&#123; … &#125;</code> block is callable code that can capture state. The <code>dispatch_sync</code> caller waits for it to return.</p>
+<p><a href="../../../Applications/Workspace/Workspace_main.m">AppKit entry</a> · <a href="../../../Applications/Workspace/Application.m">WSApplication</a></p>
+</section>
+
+<section aria-labelledby="ready">
+<h2 id="ready">When Workspace becomes usable</h2>
+<ol>
+<li><code>applicationWillFinishLaunching:</code> installs the Workspace badge, subscribes to WM desktop and keyboard notifications, and registers AppKit screen-change and lid notifications.</li>
+<li><code>applicationDidFinishLaunching:</code> installs the services provider and initializes the private NSWorkspace implementation, process tracking, media handling and the View submenu. Dock slot zero's auto-launch flag determines whether the file viewers and main menu appear immediately or on first activation.</li>
+<li>The delegate checks removable media, creates Recycler, shows the Dock icons, then starts the Dock's auto-launch applications. It clears <code>startup2</code>, logs <code>Workspace is ready</code>, and then restores saved apps that are outside the Dock.</li>
+</ol>
+<p>The Dock is WM-owned state with Workspace UI layered onto it. A widget such as Sleep is another GNUstep app with an application icon and its own app event loop. Recycler is part of Workspace. <a href="../../../Applications/Workspace/Controller.m">Delegate and activation</a> · <a href="../../../Applications/Workspace/Recycler.m">Recycler</a> · <a href="#widget">Widget tutorial</a></p>
+
+<h3 id="defaults">The hidden Window Maker property lists</h3>
+<figure>
+<figcaption>Source to runtime</figcaption>
+<ol class="flow" role="list">
+<li><strong>Source.</strong> Skeleton <code>Library/Preferences/.NextSpace</code> ships state and window attributes.</li>
+<li><strong>Install.</strong> Core stage copies the whole <code>Library</code> tree into <code>/etc/skel</code>. User setup copies it into a new home Library.</li>
+<li><strong>Lookup.</strong> For each domain, WM checks the user's <code>.plist</code>, then the extensionless file, then the configured bundle fallback when allowed.</li>
+<li><strong>Use.</strong> Screen setup restores Dock and desktops. Static WM settings apply during startup. Window attributes inform app and window handling.</li>
+</ol>
+</figure>
+<p>The files are <code>WM.plist</code>, <code>WMState.plist</code>, and <code>WMWindowAttributes.plist</code>. The dot on the <em>directory</em> <code>.NextSpace</code> hides them in ordinary directory listings. <code>WMState.plist</code> and <code>WMWindowAttributes.plist</code> are skeleton files. <code>WM.plist</code> is the preference domain and may be absent until populated. The FreeBSD core stage also seeds the root Library. User setup skips the entire Library copy when that directory already exists, a common way to miss the skeleton files.</p>
+<p><code>wDefaultsInitDomain</code> calls <code>WMUserDefaultsRead</code> with fallback enabled for all three domains. It chooses one file per domain. Values from the user and bundle files do not merge key by key. The fallback uses <code>SYSTEM_DEFAULTS_DIR</code> from the WM build and appends <code>&lt;domain&gt;.plist</code>. Inspect the generated <code>WM/config.h</code> on FreeBSD. The committed CMake template names <code>/usr/NextSpace/Apps/Workspace.app/Resources</code>, which may differ from the installed bundle prefix. Missing WM options use the built-in option tables. The initialized dictionary can be written as a user <code>.plist</code>. Runtime changes follow the domain's tracking or reload logic, and static options are set at startup.</p>
+<p><a href="../../../OS/Linux/etc/skel/Library/Preferences/.NextSpace/WMState.plist">Skeleton state</a> · <a href="../../../OS/Linux/etc/skel/Library/Preferences/.NextSpace/WMWindowAttributes.plist">Skeleton attributes</a> · <a href="../../../Applications/Workspace/Resources/WMState.plist">Bundle state</a> · <a href="../../../Applications/Workspace/WM/core/wuserdefaults.c">File lookup and write</a> · <a href="../../../Applications/Workspace/WM/defaults.c">Domain initialization and options</a> · <a href="../../../Applications/Workspace/WM/cmake/config.h.in">Configured fallback directory</a></p>
+</section>
+
+<section aria-labelledby="threads">
+<h2 id="threads">Threading and run-loop rules</h2>
+<figure>
+<figcaption>Working across ownership boundaries</figcaption>
+<ol class="flow" role="list">
+<li><strong>WM loop → Main/UI.</strong> Schedule an AppKit selector. Wait only when the caller needs a result or completion and there is no reverse dependency.</li>
+<li><strong>Main/UI → WM loop.</strong> X requests lead to events on <code>dpy</code>. For new direct work, arrange delivery on the live WM run loop and wake it.</li>
+<li><strong>Worker → Main/UI.</strong> Finish background work, then post a result for the main run loop to apply.</li>
+</ol>
+</figure>
+<p>Each run loop belongs to one thread. Keep AppKit views, menus and windows on Main/UI. Treat <code>WScreen</code>, Dock structures and the WM connection as WM-owned while its loop is live. Xlib thread support protects Xlib internals. It does not serialize WM state changes or make it safe for multiple readers to drain the same event queue. The branch does make synchronous setup calls and direct WM calls from Main/UI, for example <code>wDockShowIcons</code> in <code>Controller.m</code>. Inspect those call sites as existing conventions, not a thread-safety guarantee. A dispatch queue, especially <code>workspace_q</code>, is not automatically the UI thread.</p>
+<p><code>WSActivateWorkspaceApp</code> waits for Main/UI to activate. <code>WSRunAlertPanel</code> hands its mutable dictionary to Main/UI synchronously, then reads the result and releases it. The alert's modal loop can re-enter AppKit before the original call returns. Main/UI must not synchronously wait for WM loop work while WM loop waits for Main/UI. Notification delivery can run on the posting thread. Inspect the registration and the posting site before touching AppKit from a WM notification callback.</p>
+<p>For a new Main/UI → WM handoff that cannot go through X, schedule a block with <code>CFRunLoopPerformBlock</code> on a safely acquired live WM loop in its active mode, then call <code>CFRunLoopWakeUp</code>. This is a handoff pattern for new code. Dispatching another block onto the concurrent WM queue alone does not route it to WM loop's thread. Make run-loop publication and lifetime part of the handoff, and account for mode switches and shutdown.</p>
+<p>For slow I/O started on Main/UI, snapshot input, submit a worker block to a background queue, make an autorelease pool on the worker, and send an immutable result back using <code>performSelectorOnMainThread:withObject:waitUntilDone:</code> with <code>NO</code>. Keep the result and receiver alive through scheduling and let the main-thread selector update the view only if it still represents that request. Drain the worker pool after the result has been handed off. Under manual memory management, balance <code>alloc</code>, <code>copy</code>, and <code>retain</code> with releases. A copied block can retain Objective-C captures, but a captured raw C pointer still needs an explicit lifetime. Finder provides concrete Worker → Main/UI selector calls to inspect.</p>
+<p>When AppKit returns, <code>main</code> calls <code>wShutdown(WMExitMode)</code>. This stops the WM run loop, marks exiting, saves state, and cleans up X and WM state. V1 removes its sources and invalidates the wrappers after <code>CFRunLoopRun</code> returns. The WM X descriptor wrapper borrows the fd. Code here does not join V1 before teardown. For new asynchronous work, stop producers, invalidate callbacks on the owning context, and ensure callbacks finish before releasing their state.</p>
+<ul>
+<li>Identify the calling thread, executing thread, target loop and mode, and whether the producer waits.</li>
+<li>Verify single-consumer event ownership and that every descriptor callback drains, re-arms, or removes its source as intended.</li>
+<li>Check for reverse waits and modal reentrancy. Verify the receiver and its data still exist when queued work runs.</li>
+<li>Trace shutdown from cancellation through source removal, then release shared state.</li>
+</ul>
+<p><a href="../../../Applications/Workspace/Workspace+WM.m">WM → Main/UI bridge</a> · <a href="../../../Applications/Workspace/Finder.m">Worker handoffs</a> · <a href="../../../Applications/Workspace/WM/shutdown.c">WM teardown</a></p>
+</section>
+
+<section aria-labelledby="handbook">
+<h2 id="handbook">Developer handbook</h2>
+<p>For an unattended reproduction, use an isolated FreeBSD jail and its own Xvfb display and authority file. The companion <code>drive_nextspace</code> repository documents this in <code>harness/RUNBOOK.md</code> under <cite>Jail GUI testing</cite>. On the porting host, display <code>:0</code> and VT 9 belong to the installed desktop.</p>
+<table>
+<thead><tr><th scope="col">Symptom</th><th scope="col">Likely causes and discriminating checks</th><th scope="col">Evidence and reproduction</th></tr></thead>
+<tbody>
+<tr><th scope="row">Workspace never appears</th><td>Follow the first missing marker. No <code>Starting Workspace</code> points to the wrapper, loader, log redirection, X authorization, or another WM. Check the actual script and paths, use <code>ldd</code> on the Workspace binary, and run <code>xdpyinfo</code> with the intended user, display, and authority inside the test session. If it stops at <code>Initializing Window Manager</code>, collect a stack before blaming AppKit. Check the WM defaults log, X screen acquisition and existing X clients.</td><td><a href="#launch-x">X handoff</a> · <a href="#wm-probe">Workspace probes</a>. Use <code>harness/remote/prefix-startup-check.sh</code> in <code>drive_nextspace</code> for a staged-prefix startup with Xvfb. Compare its server output, client log and readiness marker.</td></tr>
+<tr><th scope="row">Desktop is visible but stalled or spinning</th><td>Distinguish low-CPU blocking from a hot WM thread. Compare Main/UI and WM stacks, then sample idle CPU and run-loop returns. A thread stuck in a synchronous selector suggests a wait on Main/UI. Repeated source-handled returns with no work suggest a descriptor/run-loop problem, especially if input continues to work while CPU stays high.</td><td><a href="#wm-watch">Descriptor delivery</a> · <a href="#threads">Synchronous waits</a>. In <code>drive_nextspace</code>, use <code>harness/bin/ns-spincheck</code> and the procedure in <code>harness/notes/phase7-wmrunloop-cfspin-20261114.md</code>. The December 8 test matrix recorded 99.1% sustained Workspace CPU with PR #556 alone and idle after startup with PR #555 applied. <a href="https://github.com/trunkmaster/nextspace/pull/555">FreeBSD CoreFoundation PR #555</a> · <a href="https://github.com/trunkmaster/nextspace/pull/556">PR #556</a></td></tr>
+<tr><th scope="row">Launch stops tracking a child or logout hangs</th><td>Compare a WM-launched command with an AppKit <code>NSTask</code>. Check signal delivery, tracked child status and whether the exit descriptor wakes the WM loop. During logout check where Main/UI is waiting and whether the session command list has reached its stop hook.</td><td><a href="#wm-watch">Child exit source</a> · <a href="#launch-logout">Logout ownership</a>. The December 8 jail matrix also exercised PR #553 on the CoreFoundation fix. <a href="https://github.com/trunkmaster/nextspace/pull/553">Workspace child-exit PR #553</a></td></tr>
+<tr><th scope="row">Defaults missing or ignored</th><td>As the session account, run <code>ls -la "$HOME/Library/Preferences/.NextSpace" /etc/skel/Library/Preferences/.NextSpace</code>. Compare the exact domain names, owner, file types, and modification times. Check which file wins. A malformed user file can block fallback because lookup selects a path before parsing. Confirm <code>SYSTEM_DEFAULTS_DIR</code> matches the installed assets. Inspect domain initialization and bad-type messages, then retry static options in a new test session. Stop Workspace before changing saved state so its exit save cannot overwrite your edit.</td><td><a href="#defaults">Defaults precedence</a>. Compare the saved layout and recovery procedure in <code>drive_nextspace/harness/DOCK-GUIDE.md</code> and preference inspection in <code>harness/notes/desktop-bindings-battery-startup-20261118.md</code>.</td></tr>
+</tbody>
+</table>
+</section>
+
+<section aria-labelledby="widget">
+<h2 id="widget">Build HelloDock with GNUstep Make</h2>
+<p>HelloDock is an original widget based on the target/action and app-icon pattern in <a href="../../../Applications/Sleep/Sleep_main.m">Sleep</a>. It greets on launch and on clicking its running icon. Its menu also has <strong>Say Hello</strong> and <strong>Quit</strong>. Source files <a href="widget/HelloDock.m"><code>HelloDock.m</code></a> and <a href="widget/GNUmakefile"><code>GNUmakefile</code></a> are in the guide's <code>widget</code> directory.</p>
+<ol>
+<li>Use an ordinary user on a FreeBSD installation with the NextSpace developer tools and libraries. In a fresh shell, run the commands below, replacing the checkout path if needed. Use the GNUstep Make installation that matches the running desktop. <pre><code>sh
+. /etc/profile.d/nextspace.sh
+. /Developer/Makefiles/GNUstep.sh
+cd ~/git_checkouts/nextspace/Documentation/Developer/desktop-startup/widget
+gmake
+gmake install
+test -x "$HOME/Applications/HelloDock.app/HelloDock"</code></pre></li>
+<li>Use a terminal in your intended NextSpace session or open the File Viewer on <code>~/Applications</code>. Drag <code>HelloDock.app</code> onto a free Dock tile if it is stopped. If it is running, open <strong>Icon Yard → Show</strong> and drag its application icon instead. Leave <strong>Start up at login</strong> off while testing.</li>
+<li>Double-click the stopped tile to launch. The dialog should show <strong>Hello, World.</strong> Dismiss it, then single-click the running widget. Dismiss the second greeting and quit via the menu. Double-click the saved tile to confirm it can launch again.</li>
+</ol>
+<figure>
+<figcaption>How a click reaches HelloDock</figcaption>
+<ol class="flow" role="list">
+<li><strong>WM loop.</strong> A stopped tile launches the saved command. The running icon advertises a widget action window.</li>
+<li><strong>X server.</strong> The WM reads <code>_NEXTSPACE_DOCK_ACTION_WINDOW</code> and sends a <code>_NEXTSPACE_DOCK_ACTION</code> client message to the widget.</li>
+<li><strong>Widget main thread.</strong> Its own run loop drains a separate action connection and forwards valid messages to <code>requestGreeting:</code>. The AppKit button and menu target the same selector.</li>
+<li><strong>Widget main thread.</strong> The selector queues <code>showGreeting:</code> after the current event. A pending flag coalesces callbacks through the modal dialog.</li>
+</ol>
+</figure>
+<p>The delegate installs the button in the application's icon window after AppKit has initialized it. It watches a dedicated X fd so its custom protocol cannot take events from the GNUstep backend. It removes watchers before closing the connection. <a href="../../../Applications/Workspace/WM/appicon.c">Dock action routing</a> · <a href="../../../Applications/Sleep/SleepView.m">Sleep target/action view</a></p>
+<table>
+<caption>Where GNUstep Make gets its settings</caption>
+<thead><tr><th scope="col">Setting</th><th scope="col">Origin and consumer</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>GNUSTEP_MAKEFILES</code></th><td>Required by the makefile includes. Set by the installation's <code>GNUstep.sh</code> and often exported by the NextSpace profile. Verify with <code>gnustep-config --variable=GNUSTEP_MAKEFILES</code>.</td></tr>
+<tr><th scope="row"><code>GNUSTEP_INSTALLATION_DOMAIN</code></th><td>The tutorial chooses <code>USER</code>. The filesystem configuration maps it to <code>~/Applications</code> on the tested setup. Override on the gmake command line only if that is where you intend to install. Workspace picks <code>SYSTEM</code>. <code>DESTDIR</code> is an optional staging root, prepended to the computed install paths.</td></tr>
+<tr><th scope="row"><code>APP_NAME</code>, <code>HelloDock_OBJC_FILES</code></th><td>Required target name and source list for this app. <code>application.make</code> turns the listed Objective-C source into the executable and bundle metadata. <code>ADDITIONAL_GUI_LIBS</code> adds Xlib to the GUI app's link.</td></tr>
+<tr><th scope="row"><code>CC</code>, <code>GNUSTEP_TARGET_OS</code></th><td>GNUstep Make's installed configuration supplies the toolchain and target. A caller can override <code>CC</code>. Workspace's packaging exports its selected compiler. <code>GNUmakefile.WM</code> uses the configured target OS to choose C sources.</td></tr>
+<tr><th scope="row"><code>PATH</code>, <code>LD_LIBRARY_PATH</code></th><td>The profile, GNUstep setup and prior environment determine tool lookup and runtime library lookup. Use the matching NextSpace libraries throughout.</td></tr>
+</tbody>
+</table>
+<p>Workspace uses the same <code>common.make</code> and <code>application.make</code> includes. Its Objective-C source list includes the entry point, controller and bridge. <code>GNUmakefile.WM</code> adds the C window manager, WINGs core and FreeBSD platform code to the same executable. The preamble adds X11, the NextSpace frameworks, CoreFoundation and libdispatch linkage. The postamble configures the WM with CMake and copies viewer and preference bundles into <code>Workspace.app/Resources</code>. That install produces the executable both launchers reach.</p>
+<p><a href="../../../Applications/Workspace/GNUmakefile">Application build</a> · <a href="../../../Applications/Workspace/GNUmakefile.WM">Window Maker source list</a> · <a href="../../../Applications/Workspace/GNUmakefile.preamble">Compiler and linker settings</a> · <a href="../../../Applications/Workspace/GNUmakefile.postamble">Bundle resources</a> · <a href="../../../Packaging/Sources/3_build_tools-make.sh">GNUstep Make installation</a></p>
+</section>
+
+<section aria-labelledby="verification">
+<h2 id="verification">Verification</h2>
+<ul>
+<li>FreeBSD Links rendered the startup trace, service and defaults tables, command sequence, and widget callbacks in document order. Local source links were checked against the recorded tree.</li>
+<li>macOS WebKit with page scripting disabled rendered the guide at desktop and phone widths and at 200% zoom without horizontal page overflow. The skip link received keyboard focus. The wide and narrow section links were focusable and jumped to the tutorial heading. With scripting enabled, the step controls initialized paused and advanced without moving focus. A script test covered reduced motion at initialization and when enabled during playback.</li>
+<li>On FreeBSD, HelloDock built and installed into a temporary <code>DESTDIR</code> using GNUstep Make 2.9.2. All bundle libraries resolved in the test jail. On authenticated jail Xvfb <code>:2</code>, the jail's older Workspace reached its ready marker and HelloDock mapped its launch window.</li>
+<li>Remaining checks include a screen-reader walkthrough, keyboard-only playback and scrubbing, the running-tile click and redocking in a matching build, and full <code>startx</code> and graphical Login.app sessions on the recorded FreeBSD baseline. The jail's Workspace predates the Dock action protocol. A staged newer Workspace could not load the jail's libraries because <code>libdispatch.so.1</code> was missing. Linux verification remains open.</li>
+</ul>
+</section>
+</main>
+</div>
+</body>
+</html>
